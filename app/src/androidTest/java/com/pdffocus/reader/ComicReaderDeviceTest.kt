@@ -27,7 +27,7 @@ class ComicReaderDeviceTest {
   points.forEachIndexed{i,p->val action=when(i){0->MotionEvent.ACTION_DOWN;points.lastIndex->MotionEvent.ACTION_UP;else->MotionEvent.ACTION_MOVE};val e=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,p.first+loc[0],p.second+loc[1],0);e.source=InputDevice.SOURCE_TOUCHSCREEN;ins.sendPointerSync(e);e.recycle();SystemClock.sleep(60)};ins.waitForIdleSync()
  }
  private fun tap(v:View,x:Float,y:Float)=send(v,listOf(x to y,x to y))
- private fun pinch(v:View,fx:Float,fy:Float,d:Float){
+ private fun pinch(v:View,fx:Float,fy:Float,d:Float,onStep:((Int)->Unit)?=null){
   val loc=IntArray(2);ins.runOnMainSync{v.getLocationOnScreen(loc)};val down=SystemClock.uptimeMillis()
   fun event(action:Int,span:Float,count:Int){
    val pp=Array(count){i->MotionEvent.PointerProperties().apply{id=i;toolType=MotionEvent.TOOL_TYPE_FINGER}}
@@ -35,8 +35,8 @@ class ComicReaderDeviceTest {
    val e=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,count,pp,pc,0,0,1f,1f,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);ins.sendPointerSync(e);e.recycle();SystemClock.sleep(60)
   }
   event(MotionEvent.ACTION_DOWN,35*d,1);event(MotionEvent.ACTION_POINTER_DOWN or (1 shl 8),35*d,2)
-  for(n in 1..10)event(MotionEvent.ACTION_MOVE,(35+n*10)*d,2)
-  event(MotionEvent.ACTION_POINTER_UP or (1 shl 8),135*d,2);event(MotionEvent.ACTION_UP,135*d,1);ins.waitForIdleSync()
+  for(n in 1..10){event(MotionEvent.ACTION_MOVE,(35+n*10)*d,2);onStep?.invoke(n)}
+  event(MotionEvent.ACTION_POINTER_UP or (1 shl 8),135*d,2);event(MotionEvent.ACTION_UP,135*d,1);onStep?.invoke(11);ins.waitForIdleSync()
  }
  private fun capture(v:View,name:String){ins.waitForIdleSync();SystemClock.sleep(350);ins.runOnMainSync{val b=Bitmap.createBitmap(v.width,v.height,Bitmap.Config.ARGB_8888);v.draw(Canvas(b));File(File(ins.targetContext.getExternalFilesDir(null),"screenshots").apply{mkdirs()},name+".png").outputStream().use{b.compress(Bitmap.CompressFormat.PNG,100,it)};b.recycle()}}
  private fun fictionalPdf():File {
@@ -53,7 +53,7 @@ class ComicReaderDeviceTest {
   val context=ins.targetContext
   // The debug applicationId differs from the Activity package, so getLocalClassName is qualified.
   for(name in listOf("MainActivity",MainActivity::class.java.name))context.getSharedPreferences(name,0).edit().putBoolean("tutorialSeen",true).commit()
-  val f=fictionalPdf();val doc=PdfDocument(f)
+  val f=fictionalPdf();val doc=PdfDocument(f);val preview=doc.preview(0)
   ActivityScenario.launch<MainActivity>(Intent(context,MainActivity::class.java)).use{scenario->
    lateinit var reader:ContinuousReaderView
    scenario.onActivity{a->reader=ContinuousReaderView(a)
@@ -63,7 +63,7 @@ class ComicReaderDeviceTest {
     val bars=a.window.decorView.rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())
     if(bars!=null)root.setPadding(bars.left,bars.top,bars.right,bars.bottom)
     root.addView(reader,android.widget.FrameLayout.LayoutParams(-1,-1));a.setContentView(root)
-    reader.onRequest={t,r->reader.accept(t,r,doc.readingRegion(0,t.source,ceil(t.rect.width()).toInt().coerceAtLeast(1),ceil(t.rect.height()).toInt().coerceAtLeast(1),false))};reader.setDocument(listOf(Zone(1,Box(0f,0f,1f,.35f),Kind.IMAGE,panel=true),Zone(2,Box(0f,.35f,.5f,1f),Kind.IMAGE,panel=true),Zone(3,Box(.5f,.35f,1f,1f),Kind.IMAGE,panel=true)),1200,1800,comicDirection=if(rtl)-1 else 1)}
+    reader.onRequest={t,r->reader.accept(t,r,doc.readingRegion(0,t.source,ceil(t.rect.width()).toInt().coerceAtLeast(1),ceil(t.rect.height()).toInt().coerceAtLeast(1),false))};reader.setDocument(listOf(Zone(1,Box(0f,0f,1f,.35f),Kind.IMAGE,panel=true),Zone(2,Box(0f,.35f,.5f,1f),Kind.IMAGE,panel=true),Zone(3,Box(.5f,.35f,1f,1f),Kind.IMAGE,panel=true)),1200,1800,comicDirection=if(rtl)-1 else 1,preview=preview)}
    // Synchronize on observable states, not on a fixed delay: layout and window focus are
    // separate conditions, and a loaded CI emulator may take long to deliver either.
    var laidOut=false;var focused=false
@@ -88,7 +88,50 @@ class ComicReaderDeviceTest {
    tap(reader,w-45*d,20*d);ins.runOnMainSync{assertFalse(states(reader).getValue(1).detail)}
    capture(reader,"comic-native-${if(rtl)"manga" else "bd"}-04-entire-again")
    tap(reader,w-45*d,20*d);ins.runOnMainSync{assertEquals(pan,states(reader).getValue(1).pan,.01f);assertEquals(scale,states(reader).getValue(1).scale,.001f)}
-   pinch(reader,w/2,250*d,d);ins.runOnMainSync{assertTrue(states(reader).getValue(1).scale>scale);scale=states(reader).getValue(1).scale}
+   if(rtl){pinch(reader,w/2,250*d,d)}else{
+    lateinit var previous:Bitmap
+    var midFrame:Bitmap?=null
+    val dir=File(context.getExternalFilesDir(null),"screenshots").apply{mkdirs()}
+    var rasters=0
+    val queued=mutableListOf<Pair<ContinuousReaderView.Tile,Int>>()
+    var render:((ContinuousReaderView.Tile,Int)->Unit)?=null
+    ins.runOnMainSync{
+     render=reader.onRequest
+     reader.onRequest={tile,revision->rasters++;queued+=tile to revision}
+    }
+    pinch(reader,w/2,250*d,d){step->
+     ins.runOnMainSync{
+      if(step in 5..10){assertTrue(field(reader,"pinchLive").getBoolean(reader));assertEquals("No new raster requests while fingers move",0,rasters)}
+      val shot=Bitmap.createBitmap(reader.width,reader.height,Bitmap.Config.ARGB_8888)
+      reader.draw(Canvas(shot))
+      if(step>=4){
+       var art=0
+       for(y in (250*d).toInt()-25..(250*d).toInt()+25 step 5)for(x in shot.width/2-25..shot.width/2+25 step 5){
+        val p=shot.getPixel(x,y);if(Color.red(p)-Color.blue(p)>20)art++
+       }
+       assertTrue("Artwork is present under the fingers at step $step",art>55)
+      }
+      if(step==6)midFrame=shot.copy(Bitmap.Config.ARGB_8888,false)
+      if(step==10){
+       assertFalse("Two in-gesture frames have changed",midFrame!!.sameAs(shot));midFrame?.recycle()
+       previous=shot.copy(Bitmap.Config.ARGB_8888,false)
+      }
+      if(step==11){
+       val center=(250*d).toInt();var matching=0;var n=0
+       for(y in center-21..center+21 step 3)for(x in shot.width/2-30..shot.width/2+30 step 3){
+        val a=previous.getPixel(x,y);val b=shot.getPixel(x,y);n++
+        if(abs(Color.red(a)-Color.red(b))+abs(Color.green(a)-Color.green(b))+abs(Color.blue(a)-Color.blue(b))<55)matching++
+       }
+       assertTrue("Letting go keeps the same artwork under the fingers ($matching/$n)",matching>n*.80f)
+       previous.recycle()
+      }
+      File(dir,"bd-pinch-${step.toString().padStart(2,'0')}.png").outputStream().use{shot.compress(Bitmap.CompressFormat.PNG,100,it)}
+      shot.recycle()
+     }
+    }
+    ins.runOnMainSync{reader.onRequest=render;queued.forEach{(tile,revision)->render!!.invoke(tile,revision)}}
+   }
+   ins.runOnMainSync{assertTrue(states(reader).getValue(1).scale>scale);scale=states(reader).getValue(1).scale}
    capture(reader,"comic-native-${if(rtl)"manga" else "bd"}-05-pinch-persistent")
    send(reader,listOf(100*d to 410*d,101*d to 330*d,100*d to 240*d,100*d to 240*d))
    ins.runOnMainSync{assertTrue(reader.currentPosition()>before);assertEquals(scale,states(reader).getValue(1).scale,.001f)}
@@ -109,7 +152,7 @@ class ComicReaderDeviceTest {
     assertEquals("every case reachable $diag seen=${seen.toSortedSet()}",ordinals,seen.toSortedSet())
    }
    ins.runOnMainSync{reader.clear()}
-  };doc.close();f.delete()
+  };preview.recycle();doc.close();f.delete()
  }
  @Test fun continuousComicWithNativePdfKeepsZoomAndIndependentAxes()=exercise(false)
  @Test fun continuousMangaStartsAtRightAndReturnsToSameDetail()=exercise(true)

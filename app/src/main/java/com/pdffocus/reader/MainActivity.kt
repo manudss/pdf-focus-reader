@@ -163,7 +163,7 @@ class MainActivity:Activity() {
         controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(10));background=shape(Color.WHITE,22);elevation=dp(5).toFloat()};root.addView(controls)
         setContentView(root)
         detectionWorker.execute{try{val local=loadRepair();main.post{if(!isDestroyed)repair=local}}catch(_:Exception){}}
-        canvas.onZoneTap={z->if(!busy&&!reading){if(articleIds!=null){articleIds=ReadingLayout.toggle(articleIds!!,z.id);canvas.selection=articleIds!!;updateControls()}else if(merging){mergeIds=if(z.id in mergeIds)mergeIds-z.id else mergeIds+z.id;canvas.mergeIds=mergeIds;updateControls()}else if(moving!=0){if(z.id in order&&z.id!=moving){order=BlockMove.after(order,moving,z.id);orderTouched=true;frameIndex=0;scrollPosition=0;finishMove(true)}else updateControls()}else{order=ReadingLayout.toggle(order,z.id);orderTouched=true;frameIndex=0;scrollPosition=0;sync()}}}
+        canvas.onZoneTap={z->if(!busy&&!reading){if(articleIds!=null){articleIds=ReadingLayout.toggle(articleIds!!,z.id);canvas.selection=articleIds!!;updateControls()}else if(merging){mergeIds=if(z.id in mergeIds)mergeIds-z.id else mergeIds+z.id;canvas.mergeIds=mergeIds;updateControls()}else if(moving!=0){if(z.id in order&&z.id!=moving)commitMove(BlockMove.after(order,moving,z.id))else updateControls()}else{order=ReadingLayout.toggle(order,z.id);orderTouched=true;frameIndex=0;scrollPosition=0;sync()}}}
         canvas.onZoneSweep={z->if(!busy&&!reading&&moving==0&&adjusting==null&&!adding){if(articleIds!=null){if(z.id !in articleIds!!){articleIds=articleIds!!+z.id;canvas.selection=articleIds!!;updateControls()}}else if(merging){mergeIds=mergeIds+z.id;canvas.mergeIds=mergeIds;updateControls()}else if(z.id !in order){order=order+z.id;orderTouched=true;frameIndex=0;scrollPosition=0;sync()}}}
         canvas.onZoneSweepRemove={z->if(!busy&&!reading&&moving==0&&adjusting==null&&!adding&&articleIds==null&&!merging){if(z.id in order){order=order-z.id;orderTouched=true;frameIndex=0;scrollPosition=0;sync()}}}
         canvas.onZoneLongPress={z->if(!busy&&!reading&&!merging&&moving==0&&articleIds==null&&adjusting==null)editZone(z)}
@@ -258,7 +258,7 @@ class MainActivity:Activity() {
         modeControls.addView(text(if(pageMode==PageMode.MANUAL)"Manuel : aucun choix auto · T Texte · ▧ Image · ▣ Case" else "T Texte · ▧ Image · ▣ Case · ◇ Complément",10).apply{setPadding(dp(3),dp(2),0,0)})
     }
     private fun choosePageMode(mode:PageMode){
-        if(mode==pageMode)return
+        if(mode==pageMode&&mode!=PageMode.COMIC&&mode!=PageMode.MANGA)return
         if(reading||adding||merging||moving!=0||adjusting!=null)return
         if(mode==PageMode.MANUAL){pageMode=mode;autoProposed=false;orderTouched=true;sync(pageReady||(!busy&&!detecting));return}
         if(count==0){pageMode=mode;updateControls();return}
@@ -348,6 +348,7 @@ class MainActivity:Activity() {
         if(moving!=0){
             status.text="Déplacement · bloc ${order.indexOf(moving)+1} en pointillés · touchez le bloc après lequel il passera"
             controls.addView(text("Le parcours passe en violet. Seul l'ordre de lecture change, les cadres restent en place.",12))
+            row(button("0 · Avant le premier",true){commitMove(BlockMove.first(order,moving))}.apply{isEnabled=order.firstOrNull()!=moving})
             row(button("Annuler"){finishMove(false)})
             return
         }
@@ -426,8 +427,8 @@ class MainActivity:Activity() {
     private fun analyzeBubbles(){
         if(bubblePage==page||!pageReady||busy)return
         val source=preview?:return
-        val panels=zones.filter{it.panel}.map{it.box}
-        if(panels.isEmpty()||pageMode !in listOf(PageMode.AUTO,PageMode.COMIC,PageMode.MANGA))return
+        val panels=bubbleRegions(pageMode,zones)
+        if(panels.isEmpty())return
         bubblePage=page
         val copy=source.copy(Bitmap.Config.ARGB_8888,false);val token=++bubbleAnalysis
         bubbleWorker.execute{
@@ -542,13 +543,13 @@ class MainActivity:Activity() {
         val p=preview?:return;readingSettings=false;currentOrdinal=frameIndex;reading=true;canvas.visibility=View.GONE;reader.visibility=View.VISIBLE
         reader.endTitle="Fin de la page ${page+1}";reader.hasNextPage=page<count-1
         val chosen=readingZones(p)
-        val direction=when{pageMode==PageMode.MANGA->-1;pageMode==PageMode.COMIC||pageMode==PageMode.AUTO&&chosen.any{it.panel}->1;else->0}
+        val direction=when{pageMode==PageMode.MANGA->-1;pageMode==PageMode.COMIC||pageMode==PageMode.AUTO&&chosen.any{it.panel||it.complement}->1;else->0}
         val display=if(direction!=0&&chosen.any{it.panel}){
             val pixels=IntArray(p.width*p.height);p.getPixels(pixels,0,p.width,0,0,p.width,p.height)
             ComicTrim.forReading(chosen,pixels,p.width,p.height)
         }else chosen
         comicReadingCrops=display.zip(chosen).filter{(shown,source)->shown.box!=source.box}.associate{(shown,_)->shown.id to shown.box}
-        reader.setDocument(display.map{ReadingWhitespace.trim(p,it)},p.width,p.height,scrollPosition,display.associate{it.id to readingColor(it.box)},direction)
+        reader.setDocument(display.map{ReadingWhitespace.trim(p,it)},p.width,p.height,scrollPosition,display.associate{it.id to readingColor(it.box)},direction,p)
         reader.setBubbleMarks(bubbleMarks)
         if(ocrReading)prepareOcr();updateControls()
     }
@@ -684,6 +685,7 @@ class MainActivity:Activity() {
     }
     private fun beginMerge(z:Zone){merging=true;mergeIds=setOf(z.id);canvas.mergeMode=true;canvas.mergeIds=mergeIds;updateControls()}
     private fun beginMove(z:Zone){moving=z.id;canvas.moveMode=true;canvas.moveId=z.id;updateControls()}
+    private fun commitMove(next:List<Int>){order=next;orderTouched=true;frameIndex=0;scrollPosition=0;finishMove(true)}
     private fun finishMove(apply:Boolean){val placed=apply;moving=0;canvas.moveMode=false;canvas.moveId=0;if(placed)toast("Bloc déplacé · ordre de lecture mis à jour");sync(apply)}
     private fun confirmMerge(){
         val chosen=zones.filter{it.id in mergeIds};if(chosen.size<2)return
@@ -735,7 +737,7 @@ class MainActivity:Activity() {
         action("Séparer haut / bas","Placez la ligne, puis confirmez les deux blocs.","splith",3)
         action("Proposer cet article","Suggère les blocs de cette page, à vérifier avant ajout.","book",7)
         action("Fusionner avec d'autres blocs","Choisissez les blocs à réunir dans un seul cadre.","merge",4)
-        action("Déplacer à une autre position","Touchez ensuite le bloc après lequel il sera lu.","move",8)
+        action("Déplacer à une autre position","Placez-le avant le premier ou touchez le bloc après lequel il sera lu.","move",8)
         section("AFFICHAGE DU BLOC")
         action("Traiter comme ${if(z.kind==Kind.TEXT)"image" else "texte"}",if(z.kind==Kind.TEXT)"Conserve le bloc en image, même en mode OCR." else "Permet la reconnaissance du texte en mode OCR.",if(z.kind==Kind.TEXT)"image" else "text",1)
         action("Supprimer le bloc","Retire la zone et sa place dans le parcours.","trash",5,danger=true)

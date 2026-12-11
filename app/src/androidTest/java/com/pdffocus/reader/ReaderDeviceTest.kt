@@ -212,7 +212,11 @@ class ReaderDeviceTest {
         // Open caption straight on the art: no closed light contour encloses it.
         paint.textSize=40f;drawing.drawText("IL FAUT PARTIR",80f,150f,paint);drawing.drawText("MAINTENANT",80f,196f,paint)
         val panel=Zone(1,Box(.03f,.078f,.965f,.865f),Kind.IMAGE,manual=true,panel=true)
-        val marks=ZoneDetector(c).comicBubbles(source,listOf(panel.box)){false}
+        // The mixed-art fallback may retain one block without any detected frame. The same
+        // OCR pipeline must still find both captions in explicit BD mode.
+        val fallback=panel.copy(panel=false,complement=true)
+        assertEquals(emptyList<Box>(),bubbleRegions(PageMode.JOURNAL,listOf(fallback)))
+        val marks=ZoneDetector(c).comicBubbles(source,bubbleRegions(PageMode.COMIC,listOf(fallback))){false}
         assertEquals("The enclosed bubble and the contour-free caption are both marked",2,marks.size)
         val caption=marks[0].box;val mark=marks[1].box
         assertTrue(mark.contains(.45f,.30f));assertFalse(mark.contains(.82f,.20f))
@@ -235,7 +239,9 @@ class ReaderDeviceTest {
             assertEquals(listOf(panel),preparation.zones);assertEquals(listOf(1),preparation.selection)
             val reader=ContinuousReaderView(c);mount(reader)
             reader.onRequest={tile,revision->reader.accept(tile,revision,raster(tile.source,kotlin.math.round(tile.rect.width()).toInt().coerceAtLeast(1),kotlin.math.round(tile.rect.height()).toInt().coerceAtLeast(1)))}
-            reader.setDocument(listOf(panel),source.width,source.height,0,emptyMap(),1);reader.setBubbleMarks(marks)
+            var now=1000L
+            reader.bubbleClock={now};reader.bubbleAnimationsEnabled={true}
+            reader.setDocument(listOf(panel),source.width,source.height,0,emptyMap(),1,source);reader.setBubbleMarks(marks)
             reader.zoomBy(1.15f)
             val position=reader.currentPosition()
             val bar=80*c.resources.displayMetrics.density
@@ -249,10 +255,29 @@ class ReaderDeviceTest {
             assertTrue(px in 0f..width.toFloat());assertTrue(py in bar..height.toFloat())
             fun tap(x:Float,y:Float){val now=android.os.SystemClock.uptimeMillis();for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)){MotionEvent.obtain(now,now,action,x,y,0).also{reader.dispatchTouchEvent(it);it.recycle()}}}
             capture(reader,"").recycle();val before=capture(reader,"bd-bulle-detail-avant")
-            tap(px,py)
-            // A rebuild evicts the tile cache and onDraw requests missing tiles after drawing:
-            // the first capture primes the cache, the second shows the real zoomed content.
-            capture(reader,"").recycle();val zoomed=capture(reader,"bd-bulle-zoom");assertFalse(before.sameAs(zoomed))
+            var requests=0
+            val rasterRequest=reader.onRequest
+            val waiting=mutableListOf<Pair<ContinuousReaderView.Tile,Int>>()
+            reader.onRequest={tile,revision->requests++;waiting+=tile to revision}
+            fun motion(prefix:String){
+                var previous:Bitmap?=null
+                for(i in 0..12){
+                    if(i>0)now+=15
+                    val frame=capture(reader,"bd-motion-$prefix-${i.toString().padStart(2,'0')}")
+                    var ink=0
+                    for(y in bar.toInt()+30 until height-20 step 17)for(x in 20 until width-20 step 17){
+                        val p=frame.getPixel(x,y);if(maxOf(Color.blue(p),Color.green(p))-Color.red(p)>20)ink++
+                    }
+                    assertTrue("$prefix at ${i*15}ms keeps the fictional drawing while new rasters are withheld",ink>40)
+                    if(i in 1..10)assertFalse("$prefix intermediate frame $i must move",frame.sameAs(previous!!))
+                    previous?.recycle();previous=frame
+                }
+                previous?.recycle()
+            }
+            tap(px,py);motion("aller")
+            assertTrue("Sharp tiles are requested while motion does not wait for them",requests>0)
+            waiting.toList().also{waiting.clear()}.forEach{(tile,revision)->rasterRequest!!.invoke(tile,revision)}
+            val zoomed=capture(reader,"bd-bulle-zoom");assertFalse(before.sameAs(zoomed))
             // The zoom centres the bubble inside the panel, and the drawing stays visible around it.
             val (zx,zy)=point((mark.left+mark.right)/2,(mark.top+mark.bottom)/2)
             assertTrue(zx in width*.25f..width*.75f);assertTrue(zy in bar+100f..height-100f)
@@ -265,8 +290,8 @@ class ReaderDeviceTest {
             };if(found)break}
             assertTrue("The drawing around the bubble stays visible",found)
             zoomed.recycle()
-            tap(zx,zy);assertEquals(position,reader.currentPosition())
-            capture(reader,"").recycle();val restored=capture(reader,"bd-bulle-retour-detail");assertTrue("The full viewport is restored pixel for pixel",before.sameAs(restored));before.recycle();restored.recycle()
+            tap(zx,zy);motion("retour");assertEquals(position,reader.currentPosition())
+            val restored=capture(reader,"bd-bulle-retour-detail");assertTrue("The original sharp viewport is immediately restored pixel for pixel",before.sameAs(restored));before.recycle();restored.recycle()
             reader.clear()
         }
         source.recycle()
@@ -1867,7 +1892,22 @@ class ReaderDeviceTest {
                 assertFalse("Canvas leaves move mode too",canvas.moveMode)
             }
             ins.waitForIdleSync();Thread.sleep(300)
-            scenario.onActivity{a->captureShot(a,"move-mode-renumbered")}
+            scenario.onActivity{a->
+                captureShot(a,"move-mode-renumbered")
+                val zones=f(a,"zones").get(a)as List<Zone>
+                MainActivity::class.java.getDeclaredMethod("editZoneAction",Zone::class.java,Int::class.javaPrimitiveType).apply{isAccessible=true}.invoke(a,zones.first(),8)
+                val first=findButton(a.window.decorView,"0 · Avant le premier")!!
+                assertTrue("The selected block is not first yet",first.isEnabled)
+            }
+            ins.waitForIdleSync()
+            scenario.onActivity{a->
+                val zones=f(a,"zones").get(a)as List<Zone>
+                captureShot(a,"move-mode-position-zero")
+                assertTrue(findButton(a.window.decorView,"0 · Avant le premier")!!.performClick())
+                assertEquals(listOf(zones.first().id,zones.last().id),f(a,"order").get(a))
+                assertEquals(zones,(f(a,"canvas").get(a)as PageCanvas).zones)
+                assertEquals(0,f(a,"moving").getInt(a))
+            }
         }
         File(c.filesDir,"current.pdf").delete();SessionStore(c).clear()
     }

@@ -2,13 +2,20 @@ package com.pdffocus.reader
 
 import kotlin.math.*
 
+/** The reading fallback is still comic art. Do not require a successfully framed panel. */
+internal fun bubbleRegions(mode:PageMode,zones:List<Zone>):List<Box> = when(mode){
+    PageMode.COMIC,PageMode.MANGA->zones.filter{it.kind==Kind.IMAGE}.map{it.box}
+    PageMode.AUTO->if(zones.any{it.panel||it.complement})zones.filter{it.kind==Kind.IMAGE&&(it.panel||it.complement)}.map{it.box}else emptyList()
+    else->emptyList()
+}
+
 /** Local OCR confirms text; enclosed light regions separate neighbouring bubbles. */
 internal object ComicBubbles {
     data class Mark(val box:Box)
     private data class Region(val id:Int,val left:Int,val top:Int,val right:Int,val bottom:Int,val area:Int)
 
-    fun detect(pixels:IntArray,w:Int,h:Int,panels:List<Box>,words:List<OcrWord>,cancelled:()->Boolean={false}):List<Mark>{
-        if(w<4||h<4||panels.isEmpty()||words.isEmpty())return emptyList()
+    private data class LightRegions(val labels:IntArray,val regions:List<Region>)
+    private fun lightRegions(pixels:IntArray,w:Int,h:Int,cancelled:()->Boolean):LightRegions?{
         val labels=IntArray(pixels.size)
         val queue=IntArray(pixels.size)
         val regions=mutableListOf<Region>()
@@ -18,20 +25,58 @@ internal object ComicBubbles {
             return min>=222&&max-min<=34
         }
         for(index in pixels.indices){
-            if(index%w==0&&cancelled())return emptyList()
+            if(index%w==0&&cancelled())return null
             if(labels[index]!=0||!light(pixels[index]))continue
             val id=regions.size+1;var read=0;var count=1
             queue[0]=index;labels[index]=id
             var left=w;var top=h;var right=0;var bottom=0
             fun add(i:Int){if(labels[i]==0&&light(pixels[i])){labels[i]=id;queue[count++]=i}}
             while(read<count){
-                if(read%4096==0&&cancelled())return emptyList()
+                if(read%4096==0&&cancelled())return null
                 val i=queue[read++];val x=i%w;val y=i/w
                 left=min(left,x);right=max(right,x+1);top=min(top,y);bottom=max(bottom,y+1)
                 if(x>0)add(i-1);if(x+1<w)add(i+1);if(y>0)add(i-w);if(y+1<h)add(i+w)
             }
             regions+=Region(id,left,top,right,bottom,count)
         }
+        return LightRegions(labels,regions)
+    }
+
+    internal fun captionCandidates(pixels:IntArray,w:Int,h:Int,panels:List<Box>,known:List<Mark>,cancelled:()->Boolean):List<Box>{
+        if(w<4||h<4||panels.isEmpty()||cancelled())return emptyList()
+        val (labels,regions)=lightRegions(pixels,w,h,cancelled)?:return emptyList()
+        val out=mutableListOf<Box>()
+        for(r in regions){
+            if(cancelled())return emptyList()
+            if(r.left==0||r.top==0||r.right==w||r.bottom==h)continue
+            val b=Box(r.left.toFloat()/w,r.top.toFloat()/h,r.right.toFloat()/w,r.bottom.toFloat()/h)
+            if(b.width !in .045f.. .40f||b.height !in .016f.. .22f||b.area>.055f)continue
+            if(r.area<.55f*(r.right-r.left)*(r.bottom-r.top)||panels.none{it.intersect(b)>=.65f*b.area})continue
+            if(known.any{it.box.intersect(b)>.5f*min(it.box.area,b.area)})continue
+            // Count short dark runs inside the light wall, excluding its borders and tails.
+            val dx=max(2,(r.right-r.left)/10);val dy=max(2,(r.bottom-r.top)/8)
+            var rows=0
+            for(y in r.top+dy until r.bottom-dy step 2){
+                var x=r.left+dx;var runs=0
+                while(x<r.right-dx){
+                    val start=x
+                    while(x<r.right-dx&&labels[y*w+x]!=r.id)x++
+                    val len=x-start
+                    if(len in 1..max(2,(r.right-r.left)/12)&&start>r.left+dx&&x<r.right-dx){
+                        val c=pixels[y*w+(x+start)/2];if(minOf(c and 255,(c shr 8)and 255,(c shr 16)and 255)<145)runs++
+                    }
+                    x++
+                }
+                if(runs>=3)rows++
+            }
+            if(rows>=2)out+=b
+        }
+        return out.sortedByDescending{it.area}.take(12)
+    }
+
+    fun detect(pixels:IntArray,w:Int,h:Int,panels:List<Box>,words:List<OcrWord>,cancelled:()->Boolean={false}):List<Mark>{
+        if(w<4||h<4||panels.isEmpty()||words.isEmpty())return emptyList()
+        val (labels,regions)=lightRegions(pixels,w,h,cancelled)?:return emptyList()
         // Small detached white letter counters do not qualify. Require an enclosed region that
         // fits its panel and OCR evidence spatially inside it, not merely a light patch of art.
         val wordsByRegion=mutableMapOf<Int,MutableList<OcrWord>>()
@@ -48,7 +93,7 @@ internal object ComicBubbles {
         }
         val marks=wordsByRegion.mapNotNull{(id,text)->
             val r=regions[id-1];val b=Box(r.left.toFloat()/w,r.top.toFloat()/h,r.right.toFloat()/w,r.bottom.toFloat()/h)
-            if(r.left==0||r.top==0||r.right==w||r.bottom==h||b.width<.035f||b.height<.018f)return@mapNotNull null
+            if(r.left==0||r.top==0||r.right==w||r.bottom==h||b.width<.035f||b.height<.012f)return@mapNotNull null
             if(r.area<.38f*(r.right-r.left)*(r.bottom-r.top))return@mapNotNull null
             val panel=panels.maxByOrNull{it.intersect(b)}?:return@mapNotNull null
             if(panel.intersect(b)<b.area*.70f||b.area>panel.area*.74f)return@mapNotNull null

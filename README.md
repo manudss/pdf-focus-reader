@@ -31,7 +31,7 @@ PDF Focus est une application Android native qui découpe chaque page en blocs (
 - **Découpe en cases** : les modes BD et Manga adaptent la détection aux cases et à leur ordre de lecture, avec aperçu avant application.
 - **Marges de papier** : le lecteur cadre les cases au plus près quand le papier est clairement identifiable. Les contours et les marques qui débordent restent visibles ; les cadres préparés et le PDF original ne changent pas.
 - **Case par case** : chaque case défile cadrée à la largeur de l'écran, affichée entière et jamais deux fois, raccords propres aux bords.
-- **Bulles repérées** : le pointillé violet ne change pas le parcours. Le texte des bulles et des cartouches est repéré même quand leur contour n’est pas fermé. Touchez une bulle en lecture pour zoomer dessus dans le dessin, qui reste visible autour, puis touchez-la encore pour retrouver le cadrage précédent.
+- **Bulles repérées** : le pointillé violet ne change pas le parcours. Le texte des bulles et des cartouches est repéré même quand leur contour n’est pas fermé. En mode BD ou Manga, les repères restent disponibles même si le dessin n’a pas pu être séparé en plusieurs cases. Touchez une bulle en lecture pour l’agrandir dans le dessin avec une transition courte, puis touchez-la encore pour retrouver le cadrage précédent. Au pincement, l’image reste affichée pendant que les détails se chargent.
 - **Agrandir d'un geste** : appui bref pour lire plus grand, zoom pincé conservé pendant l'exploration, retour au ruban d'un toucher.
 
 ## Lire confortablement

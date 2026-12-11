@@ -84,12 +84,22 @@ class ZoneDetector(private val context:Context) {
         val chunk=OcrChunk(1,1,0,Box(0f,0f,1f,1f),Kind.TEXT)
         var found=emptyList<OcrWord>()
         recognizeChunks(listOf(chunk),bitmap,false,obsolete,{_,result->found=result},null,TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT)
-        if(obsolete()||found.isEmpty())return emptyList()
+        if(obsolete())return emptyList()
         val factor=min(1f,1200f/max(bitmap.width,bitmap.height))
         val small=if(factor<1f)Bitmap.createScaledBitmap(bitmap,(bitmap.width*factor).roundToInt(),(bitmap.height*factor).roundToInt(),true)else bitmap
         return try{
             val pixels=IntArray(small.width*small.height);small.getPixels(pixels,0,small.width,0,0,small.width,small.height)
-            ComicBubbles.detect(pixels,small.width,small.height,panels,found,obsolete)
+            val primary=ComicBubbles.detect(pixels,small.width,small.height,panels,found,obsolete)
+            // Full-page sparse OCR can overlook small white captions amid continuous art. Retry
+            // only unclaimed light regions that contain small dark strokes, with local OCR.
+            val missed=ComicBubbles.captionCandidates(pixels,small.width,small.height,panels,primary,obsolete)
+            if(missed.isEmpty()||obsolete())return primary
+            val words=mutableListOf<OcrWord>()
+            val crops=missed.mapIndexed{i,box->OcrChunk(i+1,1,i,box.pad(.004f),Kind.TEXT)}
+            recognizeChunks(crops,bitmap,false,obsolete,{_,result->words+=result},null,TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
+            val recovered=ComicBubbles.detect(pixels,small.width,small.height,panels,found+words,obsolete)
+            (primary+recovered.filter{r->primary.none{p->p.box.intersect(r.box)>.50f*min(p.box.area,r.box.area)}})
+                .sortedWith(compareBy<ComicBubbles.Mark>{it.box.top}.thenBy{it.box.left})
         }finally{if(small!==bitmap)small.recycle()}
     }
     fun recognizeChunks(chunks:List<OcrChunk>,bitmap:Bitmap,best:Boolean,obsolete:()->Boolean,publish:(OcrChunk,List<OcrWord>)->Unit)=recognizeChunks(chunks,bitmap,best,obsolete,publish,null)
