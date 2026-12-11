@@ -67,11 +67,31 @@ class EnglishDeviceTest {
                 assertTrue("Reader mode opens from the localized button", field<Boolean>(activity,"reading"))
                 assertNotNull("English reading controls are present", find(root, "Page view"))
             }
-            Thread.sleep(850)
-            scenario.onActivity { activity ->
-                assertEquals(View.VISIBLE, field<ContinuousReaderView>(activity,"reader").visibility)
-                layoutAtWindowSize(activity.window.decorView)
-                shot(activity.window.decorView, "en-reading")
+            // In headless CI, drawing queues tile renders; only capture once they arrive.
+            eventually("English PDF text renders in the reading view") {
+                var rendered = false
+                scenario.onActivity { activity ->
+                    val view = field<ContinuousReaderView>(activity,"reader")
+                    assertEquals(View.VISIBLE, view.visibility)
+                    val root = activity.window.decorView
+                    layoutAtWindowSize(root)
+                    if (view.width > 0 && view.height > 0) {
+                        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                        view.draw(Canvas(bitmap))
+                        try {
+                            var darkPixels = 0
+                            for (y in 8 until view.height * 3 / 4 step 4) {
+                                for (x in view.width / 12 until view.width * 11 / 12 step 4) {
+                                    val pixel = bitmap.getPixel(x,y)
+                                    if ((pixel and 0xff) < 170 && ((pixel ushr 8) and 0xff) < 170 && ((pixel ushr 16) and 0xff) < 170) darkPixels++
+                                }
+                            }
+                            rendered = darkPixels > 80
+                        } finally { bitmap.recycle() }
+                    }
+                    if (rendered) shot(root, "en-reading")
+                }
+                rendered
             }
         }
         ActivityScenario.launch<TutorialActivity>(Intent(context, TutorialActivity::class.java)).use { scenario ->
