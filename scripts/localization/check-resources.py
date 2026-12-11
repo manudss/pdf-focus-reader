@@ -14,7 +14,8 @@ def strings(folder):
     assert all(values.values()), f'Empty translation in {folder}'
     return values
 
-fr, en = map(strings, ('values', 'values-en'))
+fr, en = map(strings, ('values-fr', 'values-en'))
+assert strings('values') == fr, 'French fallback and explicit French resources must match'
 assert fr.keys() == en.keys(), f'Missing keys: en={fr.keys()-en.keys()}, fr={en.keys()-fr.keys()}'
 for key in fr:
     args = lambda s: Counter(re.findall(r'%(\d+)\$(?:\.\d+)?([dfs])', s))
