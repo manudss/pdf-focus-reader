@@ -250,7 +250,9 @@ class ReaderDeviceTest {
             fun tap(x:Float,y:Float){val now=android.os.SystemClock.uptimeMillis();for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)){MotionEvent.obtain(now,now,action,x,y,0).also{reader.dispatchTouchEvent(it);it.recycle()}}}
             capture(reader,"").recycle();val before=capture(reader,"bd-bulle-detail-avant")
             tap(px,py)
-            val zoomed=capture(reader,"bd-bulle-zoom");assertFalse(before.sameAs(zoomed))
+            // A rebuild evicts the tile cache and onDraw requests missing tiles after drawing:
+            // the first capture primes the cache, the second shows the real zoomed content.
+            capture(reader,"").recycle();val zoomed=capture(reader,"bd-bulle-zoom");assertFalse(before.sameAs(zoomed))
             // The zoom centres the bubble inside the panel, and the drawing stays visible around it.
             val (zx,zy)=point((mark.left+mark.right)/2,(mark.top+mark.bottom)/2)
             assertTrue(zx in width*.25f..width*.75f);assertTrue(zy in bar+100f..height-100f)
@@ -264,7 +266,7 @@ class ReaderDeviceTest {
             assertTrue("The drawing around the bubble stays visible",found)
             zoomed.recycle()
             tap(zx,zy);assertEquals(position,reader.currentPosition())
-            val restored=capture(reader,"bd-bulle-retour-detail");assertTrue("The full viewport is restored pixel for pixel",before.sameAs(restored));before.recycle();restored.recycle()
+            capture(reader,"").recycle();val restored=capture(reader,"bd-bulle-retour-detail");assertTrue("The full viewport is restored pixel for pixel",before.sameAs(restored));before.recycle();restored.recycle()
             reader.clear()
         }
         source.recycle()
