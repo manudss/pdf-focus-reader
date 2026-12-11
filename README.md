@@ -18,15 +18,20 @@ PDF Focus est une application Android native qui découpe chaque page en blocs (
 
 ## Préparer sa lecture
 
+- **Page seule** : masquez les cadres, les repères et les numéros pour regarder le PDF original. **Afficher les blocs** rétablit le même parcours sans modifier vos choix. Le zoom et le changement de page restent disponibles.
 - **Modes de page** : Auto, Journal, Livre, BD, Manga, Manuel. Chaque mode propose ses blocs avec un aperçu avant application ; rien n'est remplacé sans accord.
 - **Correction d'un bloc** (double tap) : ajuster le cadre ou ses huit poignées, redessiner le cadre, séparer en deux (gauche/droite ou haut/bas), proposer l'article autour du bloc, fusionner avec d'autres blocs, déplacer un bloc à une autre position du parcours (le parcours passe en violet, un toucher le place où vous voulez), supprimer.
+- **Retirer du parcours** : touchez successivement les blocs numérotés à retirer, sans supprimer leurs cadres. **Annuler les retraits** rétablit l’ordre initial ; **Terminer** revient à la sélection.
 - **Ordre du parcours** : annuler le dernier choix, effacer, recentrer, regrouper automatiquement.
+- **Blocs Journal / Auto** : ignore les petits folios et libellés de marge, regroupe les fragments proches sans traverser les colonnes, et corrige les recouvrements verticaux du texte quand une coupe préserve les lignes. Les pages déjà préparées restent telles quelles ; utilisez « Réessayer la détection » pour appliquer la nouvelle analyse à l’une d’elles.
 - **Cadrage manuel** : tracez un rectangle pour ajouter un bloc que la détection aurait manqué ; l'ajustement est proposé avant l'ajout, sans extension automatique.
 
 ## Lire les BD et les mangas
 
 - **Découpe en cases** : les modes BD et Manga adaptent la détection aux cases et à leur ordre de lecture, avec aperçu avant application.
+- **Marges de papier** : le lecteur cadre les cases au plus près quand le papier est clairement identifiable. Les contours et les marques qui débordent restent visibles ; les cadres préparés et le PDF original ne changent pas.
 - **Case par case** : chaque case défile cadrée à la largeur de l'écran, affichée entière et jamais deux fois, raccords propres aux bords.
+- **Bulles repérées** : le pointillé violet ne change pas le parcours. Le texte des bulles et des cartouches est repéré même quand leur contour n’est pas fermé. En mode BD ou Manga, les repères restent disponibles même si le dessin n’a pas pu être séparé en plusieurs cases. Touchez une bulle en lecture pour l’agrandir dans le dessin avec une transition courte, puis touchez-la encore pour retrouver le cadrage précédent. Au pincement, l’image reste affichée pendant que les détails se chargent.
 - **Agrandir d'un geste** : appui bref pour lire plus grand, zoom pincé conservé pendant l'exploration, retour au ruban d'un toucher.
 
 ## Lire confortablement

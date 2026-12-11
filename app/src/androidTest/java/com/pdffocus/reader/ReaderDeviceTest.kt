@@ -117,6 +117,185 @@ class ReaderDeviceTest {
             scenario.recreate();ready();scenario.onActivity{a->assertEquals(PageMode.MANGA,f(a,"pageMode").get(a));findButton(a.window.decorView,"Manuel")!!.performClick();val keep=f(a,"order").get(a);assertEquals(PageMode.MANUAL,f(a,"pageMode").get(a));assertEquals(keep,f(a,"order").get(a))}
         }
     }
+    @Test fun journalDetectionKeepsBodyAndDropsMarginalClutterOnFictionalNewspaper(){
+        val i=InstrumentationRegistry.getInstrumentation();val c=i.targetContext
+        val b=Bitmap.createBitmap(940,1280,Bitmap.Config.ARGB_8888).apply{eraseColor(Color.WHITE)}
+        val paper=Canvas(b);val ink=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.BLACK;typeface=Typeface.SERIF}
+        fun line(text:String,x:Float,y:Float,size:Float){ink.textSize=size;paper.drawText(text,x,y,ink)}
+        line("12",37f,43f,23f);line("Bulletin municipal",688f,43f,21f)
+        line("Un marché au bord du canal",43f,155f,51f)
+        line("Les habitants préparent une fête",43f,215f,44f)
+        for((n,x) in listOf(45f,352f,659f).withIndex()){
+            line(listOf("Les étals du matin","Une place animée","Les jardins ouverts")[n],x,322f,23f)
+            for(row in 0..20)line(listOf("Les voisins sortent au soleil.","La petite place s’anime.","Le jardin ouvre ses portes.")[n],x,369f+row*26f,19f)
+        }
+        val fill=Paint(Paint.ANTI_ALIAS_FLAG)
+        for(n in 0..30){fill.color=Color.rgb(70+n*3,125+n*2,160+n*2);paper.drawRect(46f+n*14,960f,62f+n*14,1120f,fill)}
+        line("Un carnet de quartier",672f,1249f,19f);line("12",38f,1249f,21f)
+        val old=TextCoverage.bridgeColumnGaps(ZoneDetector(c).detect(b,PageMode.JOURNAL,false){false})
+        val updated=ZoneDetector(c).detect(b,PageMode.JOURNAL){false}
+        assertTrue("The baseline must have proposed margin clutter",old.any{it.kind==Kind.TEXT&&it.box.top>.938f})
+        assertFalse("Short page footers should be out of the proposed blocks",updated.any{it.kind==Kind.TEXT&&it.box.top>.938f})
+        val body=updated.filter{it.kind==Kind.TEXT&&it.box.top>.21f&&it.box.bottom<.74f}
+        assertEquals("Each short column heading should join its column without merging across gutters",3,body.size)
+        for(x in listOf(.17f,.49f,.82f))assertTrue("Article column must be covered",updated.any{it.kind==Kind.TEXT&&it.box.contains(x,.49f)})
+        assertTrue("Main headline remains selectable",updated.any{it.kind==Kind.TEXT&&it.box.contains(.28f,.107f)})
+        assertEquals(old.filter{it.kind==Kind.IMAGE}.map{it.box},updated.filter{it.kind==Kind.IMAGE}.map{it.box})
+        i.runOnMainSync{
+            for((label,zones) in listOf("avant" to old,"apres" to updated)){
+                val view=PageCanvas(c).apply{image=b;this.zones=zones;selection=PageReadingOrder.propose(zones,PageMode.JOURNAL);layout(0,0,900,1225)}
+                val shot=Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888);view.draw(Canvas(shot))
+                File(File(c.getExternalFilesDir(null),"screenshots").apply{mkdirs()},"journal-detection-$label.png").outputStream().use{shot.compress(Bitmap.CompressFormat.PNG,100,it)}
+                shot.recycle()
+            }
+        }
+        b.recycle()
+    }
+    @Test fun comicReaderCropsPaperOnlyAndLeavesPreparedFramesUntouched(){
+        val i=InstrumentationRegistry.getInstrumentation();val c=i.targetContext
+        File(c.filesDir,"current.pdf").delete();SessionStore(c).clear()
+        val b=Bitmap.createBitmap(850,1100,Bitmap.Config.ARGB_8888).apply{eraseColor(Color.rgb(250,245,231))}
+        val cv=Canvas(b);val ink=Paint(Paint.ANTI_ALIAS_FLAG)
+        fun rect(l:Float,t:Float,r:Float,bottom:Float,color:Int){ink.color=color;cv.drawRect(l,t,r,bottom,ink)}
+        rect(151f,204f,716f,742f,Color.BLACK);rect(157f,210f,710f,736f,Color.rgb(197,222,238))
+        rect(157f,556f,710f,736f,Color.rgb(95,149,124))
+        ink.color=Color.rgb(249,217,107);cv.drawCircle(601f,321f,45f,ink)
+        ink.color=Color.rgb(56,95,111);cv.drawCircle(465f,475f,57f,ink);rect(418f,511f,512f,645f,ink.color)
+        ink.color=Color.BLACK;cv.drawOval(191f,163f,424f,340f,ink);ink.color=Color.WHITE;cv.drawOval(196f,168f,419f,335f,ink)
+        ink.color=Color.BLACK;ink.textSize=24f;cv.drawText("On voit la rivière !",211f,257f,ink)
+        rect(119f,480f,122f,528f,Color.rgb(166,154,137)) // any neighbouring ink in this frame must survive
+        val source=Zone(71,Box(.02f,.03f,.98f,.88f),Kind.IMAGE,manual=true,panel=true)
+        ActivityScenario.launch<MainActivity>(Intent(c,MainActivity::class.java)).use{scenario->
+            fun field(a:MainActivity,name:String)=MainActivity::class.java.getDeclaredField(name).apply{isAccessible=true}
+            scenario.onActivity{a->
+                for((key,value) in mapOf("preview" to b,"count" to 1,"pageReady" to true,"zones" to listOf(source),"order" to listOf(71),"pageMode" to PageMode.COMIC))field(a,key).set(a,value)
+                findCanvas(a.window.decorView)!!.image=b
+                MainActivity::class.java.getDeclaredMethod("sync",Boolean::class.javaPrimitiveType).apply{isAccessible=true}.invoke(a,false)
+                findButton(a.window.decorView,"Lire (")!!.performClick()
+                val crop=(field(a,"comicReadingCrops").get(a)as Map<*,*>)[71] as Box
+                assertTrue("Reading copy removes ample paper",crop.area<source.box.area*.65f)
+                assertTrue("Speech balloon could protrude above frame",crop.top<=163f/b.height)
+                assertTrue("Ink from a neighbouring frame cannot be dropped as paper",crop.left<=119f/b.width)
+                assertEquals(listOf(source),findCanvas(a.window.decorView)!!.zones)
+                val reader=findReader(a.window.decorView)!!
+                reader.onRequest={tile,revision->
+                    val src=Rect((tile.source.left*b.width).toInt(),(tile.source.top*b.height).toInt(),(tile.source.right*b.width).toInt(),(tile.source.bottom*b.height).toInt())
+                    val piece=Bitmap.createBitmap(src.width().coerceAtLeast(1),src.height().coerceAtLeast(1),Bitmap.Config.ARGB_8888)
+                    Canvas(piece).drawBitmap(b,src,Rect(0,0,piece.width,piece.height),null);reader.accept(tile,revision,piece)
+                }
+                reader.setDocument(listOf(source),b.width,b.height,0,mapOf(71 to Color.rgb(250,245,231)),1)
+            }
+            screenshot(scenario,"bd-marges-avant-priming");screenshot(scenario,"bd-marges-avant")
+            scenario.onActivity{a->
+                val crop=(field(a,"comicReadingCrops").get(a)as Map<*,*>)[71] as Box
+                findReader(a.window.decorView)!!.setDocument(listOf(source.copy(box=crop)),b.width,b.height,0,mapOf(71 to Color.rgb(250,245,231)),1)
+            }
+            screenshot(scenario,"bd-marges-apres-priming");screenshot(scenario,"bd-marges-apres")
+            scenario.onActivity{a->
+                findButton(a.window.decorView,"Vue page")!!.performClick()
+                assertEquals(listOf(source),findCanvas(a.window.decorView)!!.zones)
+            }
+        }
+        if(!b.isRecycled)b.recycle()
+    }
+    @Test fun comicBubbleMarksZoomAndReturnToPreviousDetailViewport(){
+        val ins=InstrumentationRegistry.getInstrumentation();val c=ins.targetContext
+        val source=Bitmap.createBitmap(960,870,Bitmap.Config.ARGB_8888).apply{eraseColor(Color.WHITE)}
+        val drawing=Canvas(source);val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{typeface=Typeface.DEFAULT_BOLD}
+        fun rect(l:Float,t:Float,r:Float,b:Float,color:Int){paint.color=color;drawing.drawRect(l,t,r,b,paint)}
+        rect(32f,70f,925f,750f,Color.BLACK);rect(36f,74f,921f,746f,Color.rgb(113,175,184))
+        rect(40f,490f,920f,745f,Color.rgb(75,139,116));paint.color=Color.rgb(253,219,111);drawing.drawCircle(785f,395f,58f,paint)
+        paint.color=Color.rgb(48,78,111);drawing.drawCircle(510f,397f,55f,paint);rect(474f,434f,548f,600f,paint.color)
+        rect(200f,185f,676f,366f,Color.BLACK);rect(206f,191f,670f,360f,Color.WHITE)
+        rect(708f,126f,844f,241f,Color.WHITE) // light illustration without text
+        paint.color=Color.BLACK;paint.textSize=43f;drawing.drawText("REGARDE LA",241f,258f,paint);drawing.drawText("RIVIÈRE !",241f,324f,paint)
+        // Open caption straight on the art: no closed light contour encloses it.
+        paint.textSize=40f;drawing.drawText("IL FAUT PARTIR",80f,150f,paint);drawing.drawText("MAINTENANT",80f,196f,paint)
+        val panel=Zone(1,Box(.03f,.078f,.965f,.865f),Kind.IMAGE,manual=true,panel=true)
+        // The mixed-art fallback may retain one block without any detected frame. The same
+        // OCR pipeline must still find both captions in explicit BD mode.
+        val fallback=panel.copy(panel=false,complement=true)
+        assertEquals(emptyList<Box>(),bubbleRegions(PageMode.JOURNAL,listOf(fallback)))
+        val marks=ZoneDetector(c).comicBubbles(source,bubbleRegions(PageMode.COMIC,listOf(fallback))){false}
+        assertEquals("The enclosed bubble and the contour-free caption are both marked",2,marks.size)
+        val caption=marks[0].box;val mark=marks[1].box
+        assertTrue(mark.contains(.45f,.30f));assertFalse(mark.contains(.82f,.20f))
+        assertTrue("The caption mark is centred on its text",caption.contains(.26f,.18f))
+        assertFalse("The caption mark leaves the blank illustration out",caption.contains(.82f,.20f))
+        ins.runOnMainSync{
+            val width=1000;val height=1430
+            fun mount(view:View){view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));view.layout(0,0,width,height)}
+            fun capture(view:View,name:String):Bitmap{
+                val image=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);view.draw(Canvas(image))
+                if(name.isNotEmpty())File(File(c.getExternalFilesDir(null),"screenshots").apply{mkdirs()},"$name.png").outputStream().use{image.compress(Bitmap.CompressFormat.PNG,100,it)}
+                return image
+            }
+            fun raster(box:Box,w:Int,h:Int):Bitmap{
+                val crop=Rect((box.left*source.width).toInt(),(box.top*source.height).toInt(),(box.right*source.width).toInt(),(box.bottom*source.height).toInt())
+                return Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also{Canvas(it).drawBitmap(source,crop,Rect(0,0,w,h),Paint(Paint.FILTER_BITMAP_FLAG))}
+            }
+            val preparation=PageCanvas(c).apply{image=source;zones=listOf(panel);selection=listOf(1);bubbleMarks=marks}
+            mount(preparation);capture(preparation,"bd-bulle-repere").recycle()
+            assertEquals(listOf(panel),preparation.zones);assertEquals(listOf(1),preparation.selection)
+            val reader=ContinuousReaderView(c);mount(reader)
+            reader.onRequest={tile,revision->reader.accept(tile,revision,raster(tile.source,kotlin.math.round(tile.rect.width()).toInt().coerceAtLeast(1),kotlin.math.round(tile.rect.height()).toInt().coerceAtLeast(1)))}
+            var now=1000L
+            reader.bubbleClock={now};reader.bubbleAnimationsEnabled={true}
+            reader.setDocument(listOf(panel),source.width,source.height,0,emptyMap(),1,source);reader.setBubbleMarks(marks)
+            reader.zoomBy(1.15f)
+            val position=reader.currentPosition()
+            val bar=80*c.resources.displayMetrics.density
+            fun frame()=(ContinuousReaderView::class.java.getDeclaredField("comicFrames").apply{isAccessible=true}.get(reader)as List<*>).first()!!
+            fun point(x:Float,y:Float):Pair<Float,Float>{
+                val f=frame()
+                fun coord(k:String)=f.javaClass.getDeclaredField(k).apply{isAccessible=true}.getFloat(f)
+                return (coord("left")+(x-panel.box.left)*source.width*coord("scale"))to(coord("top")+(y-panel.box.top)*source.height*coord("scale")+bar-reader.currentPosition())
+            }
+            val (px,py)=point((mark.left+mark.right)/2,(mark.top+mark.bottom)/2)
+            assertTrue(px in 0f..width.toFloat());assertTrue(py in bar..height.toFloat())
+            fun tap(x:Float,y:Float){val now=android.os.SystemClock.uptimeMillis();for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)){MotionEvent.obtain(now,now,action,x,y,0).also{reader.dispatchTouchEvent(it);it.recycle()}}}
+            capture(reader,"").recycle();val before=capture(reader,"bd-bulle-detail-avant")
+            var requests=0
+            val rasterRequest=reader.onRequest
+            val waiting=mutableListOf<Pair<ContinuousReaderView.Tile,Int>>()
+            reader.onRequest={tile,revision->requests++;waiting+=tile to revision}
+            fun motion(prefix:String){
+                var previous:Bitmap?=null
+                for(i in 0..12){
+                    if(i>0)now+=15
+                    val frame=capture(reader,"bd-motion-$prefix-${i.toString().padStart(2,'0')}")
+                    var ink=0
+                    for(y in bar.toInt()+30 until height-20 step 17)for(x in 20 until width-20 step 17){
+                        val p=frame.getPixel(x,y);if(maxOf(Color.blue(p),Color.green(p))-Color.red(p)>20)ink++
+                    }
+                    assertTrue("$prefix at ${i*15}ms keeps the fictional drawing while new rasters are withheld",ink>40)
+                    if(i in 1..10)assertFalse("$prefix intermediate frame $i must move",frame.sameAs(previous!!))
+                    previous?.recycle();previous=frame
+                }
+                previous?.recycle()
+            }
+            tap(px,py);motion("aller")
+            assertTrue("Sharp tiles are requested while motion does not wait for them",requests>0)
+            waiting.toList().also{waiting.clear()}.forEach{(tile,revision)->rasterRequest!!.invoke(tile,revision)}
+            val zoomed=capture(reader,"bd-bulle-zoom");assertFalse(before.sameAs(zoomed))
+            // The zoom centres the bubble inside the panel, and the drawing stays visible around it.
+            val (zx,zy)=point((mark.left+mark.right)/2,(mark.top+mark.bottom)/2)
+            assertTrue(zx in width*.25f..width*.75f);assertTrue(zy in bar+100f..height-100f)
+            val (fx,fy)=point(510f/960,397f/870)
+            var art=fx in 40f..width-40f&&fy in bar+40f..height-40f
+            var found=false
+            if(art)for(dy in -30..30 step 6){for(dx in -30..30 step 6){
+                val p=zoomed.getPixel((fx+dx).toInt().coerceIn(0,width-1),(fy+dy).toInt().coerceIn(0,height-1))
+                if(kotlin.math.abs(Color.red(p)-48)<28&&kotlin.math.abs(Color.green(p)-78)<28&&kotlin.math.abs(Color.blue(p)-111)<28){found=true;break}
+            };if(found)break}
+            assertTrue("The drawing around the bubble stays visible",found)
+            zoomed.recycle()
+            tap(zx,zy);motion("retour");assertEquals(position,reader.currentPosition())
+            val restored=capture(reader,"bd-bulle-retour-detail");assertTrue("The original sharp viewport is immediately restored pixel for pixel",before.sameAs(restored));before.recycle();restored.recycle()
+            reader.clear()
+        }
+        source.recycle()
+    }
     @Test fun preparationModesDriveDetectionCoverageDirectionAndManualProtection(){
         val i=InstrumentationRegistry.getInstrumentation();val c=i.targetContext
         val source=File(c.cacheDir,"mode-source.pdf");c.assets.open("examples/decouverte.pdf").use{a->source.outputStream().use{a.copyTo(it)}}
@@ -958,8 +1137,46 @@ class ReaderDeviceTest {
                 assertNotNull("Page slider must be visible on a multi-page document",seek)
                 assertTrue(seek!!.isShown);assertEquals(2,seek!!.max)
             }
-            scenario.onActivity{a->a.sliderPage(1)}
+            var saved=emptyList<Int>()
+            scenario.onActivity{a->
+                val root=a.window.decorView;val canvas=findCanvas(root)!!
+                canvas.onZoneTap!!.invoke(canvas.zones.first());saved=canvas.selection
+            }
+            screenshot(scenario,"page-seule-avec-blocs")
+            scenario.onActivity{a->
+                val root=a.window.decorView;val canvas=findCanvas(root)!!;val zones=canvas.zones
+                val withBlocks=Bitmap.createBitmap(canvas.width,canvas.height,Bitmap.Config.ARGB_8888)
+                val original=Bitmap.createBitmap(canvas.width,canvas.height,Bitmap.Config.ARGB_8888)
+                val hidden=Bitmap.createBitmap(canvas.width,canvas.height,Bitmap.Config.ARGB_8888)
+                canvas.draw(Canvas(withBlocks))
+                assertTrue(findButton(root,"Page seule")!!.performClick());assertFalse(canvas.showOverlays)
+                canvas.draw(Canvas(hidden))
+                val blankCopy=PageCanvas(a).apply{image=canvas.image;layout(0,0,canvas.width,canvas.height)}
+                blankCopy.draw(Canvas(original))
+                assertTrue("Without overlays the canvas must equal the original pixel for pixel",hidden.sameAs(original))
+                assertFalse("The visible block marks must actually change pixels",hidden.sameAs(withBlocks))
+                assertNull(findButton(root,"Ajouter"));assertTrue(findButton(root,"Lire (")!!.isEnabled)
+                assertEquals(saved,canvas.selection);assertEquals(zones,canvas.zones)
+                listOf(withBlocks,original,hidden).forEach{it.recycle()}
+                val now=android.os.SystemClock.uptimeMillis()
+                for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)){
+                    val e=MotionEvent.obtain(now,now,action,canvas.width*.5f,canvas.height*.5f,0)
+                    canvas.dispatchTouchEvent(e);e.recycle()
+                }
+            }
+            Thread.sleep(ViewConfiguration.getDoubleTapTimeout().toLong()+80)
+            screenshot(scenario,"page-seule-sans-blocs")
+            scenario.onActivity{a->
+                val root=a.window.decorView;val canvas=findCanvas(root)!!
+                assertEquals("Tapping the original must not change selection",saved,canvas.selection)
+                assertTrue(findButton(root,"Afficher les blocs")!!.performClick());assertTrue(canvas.showOverlays)
+                assertEquals(saved,canvas.selection)
+                canvas.zoomBy(1.5f);findButton(root,"Page seule")!!.performClick()
+                assertTrue("Toggle keeps the zoom level",canvas.isZoomed())
+                a.sliderPage(1)
+            }
             awaitPage(scenario,"Pages 2/3")
+            scenario.onActivity{a->assertFalse("Preview stays active while browsing",findCanvas(a.window.decorView)!!.showOverlays)}
             screenshot(scenario,"nav-slider-page-2")
         }
     }
@@ -1199,6 +1416,56 @@ class ReaderDeviceTest {
             inject(MotionEvent.ACTION_POINTER_UP or (1 shl 8),PointF(left.x,end.y),PointF(right.x,end.y));Thread.sleep(60);inject(MotionEvent.ACTION_UP,PointF(left.x,end.y));Thread.sleep(350)
             scenario.onActivity{a->assertEquals("Fingertips remove both columns, midpoint stays in gutter, untouched third column remains",listOf(3),field(a,"order").get(a));assertFalse("Removal must not accidentally zoom",findCanvas(a.window.decorView)!!.isZoomed())}
             screenshot(scenario,"two-finger-columns-after")
+        }
+    }
+    @Test fun removeModeTapsOnlyChangeTheReadingOrder(){
+        val i=InstrumentationRegistry.getInstrumentation();val c=i.targetContext
+        writeThreePageFixture(c)
+        val zones=listOf(
+            Zone(1,Box(.06f,.08f,.94f,.16f),Kind.TEXT),
+            Zone(2,Box(.06f,.16f,.94f,.48f),Kind.TEXT),
+            Zone(3,Box(.06f,.49f,.94f,.89f),Kind.TEXT)
+        )
+        val chosen=listOf(2,1,3)
+        SessionStore(c).put(0,PageSession(zones,chosen,mode=PageMode.BOOK))
+        ActivityScenario.launch<MainActivity>(Intent(c,MainActivity::class.java)).use{scenario->
+            val end=System.currentTimeMillis()+15000;var ready=false
+            while(!ready&&System.currentTimeMillis()<end){
+                scenario.onActivity{a->ready=findButton(a.window.decorView,"Retirer")?.isEnabled==true}
+                if(!ready)Thread.sleep(100)
+            }
+            assertTrue("Saved selections must be ready",ready)
+            scenario.onActivity{a->findButton(a.window.decorView,"Retirer")!!.performClick()}
+            screenshot(scenario,"retirer-mode")
+            fun tap(vararg y:Float){scenario.onActivity{a->
+                val canvas=findCanvas(a.window.decorView)!!
+                val bitmap=canvas.image!!
+                val matrix=PageCanvas::class.java.getDeclaredField("matrix").apply{isAccessible=true}.get(canvas) as Matrix
+                val now=android.os.SystemClock.uptimeMillis()
+                for((n,normalizedY) in y.withIndex()){
+                    val point=floatArrayOf(bitmap.width*.5f,bitmap.height*normalizedY);matrix.mapPoints(point)
+                    val t=now+n*40
+                    for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)){
+                        val e=MotionEvent.obtain(t,t,action,point[0],point[1],0);canvas.dispatchTouchEvent(e);e.recycle()
+                    }
+                }
+            }}
+            tap(.12f,.32f,.32f)
+            scenario.onActivity{a->
+                val root=a.window.decorView;val canvas=findCanvas(root)!!
+                assertTrue(canvas.removeSelectionMode);assertEquals(listOf(3),canvas.selection);assertEquals(zones,canvas.zones)
+                assertEquals(listOf(3),SessionStore(c).get(0)!!.order)
+            }
+            screenshot(scenario,"retirer-apres-deux-appuis")
+            scenario.onActivity{a->
+                val root=a.window.decorView;val canvas=findCanvas(root)!!
+                assertTrue(findButton(root,"Annuler les retraits")!!.performClick());assertEquals(chosen,canvas.selection)
+                assertTrue(findButton(root,"Terminer")!!.performClick());assertFalse(canvas.removeSelectionMode)
+                assertEquals(chosen,SessionStore(c).get(0)!!.order)
+            }
+            scenario.onActivity{a->findButton(a.window.decorView,"Retirer")!!.performClick()}
+            screenshot(scenario,"retirer-avant-navigation")
+            scenario.onActivity{a->a.sliderPage(1);assertFalse(findCanvas(a.window.decorView)!!.removeSelectionMode)}
         }
     }
     @Test fun twoFingerHoldRemovesCrossedBlocksOnly(){
@@ -1625,7 +1892,22 @@ class ReaderDeviceTest {
                 assertFalse("Canvas leaves move mode too",canvas.moveMode)
             }
             ins.waitForIdleSync();Thread.sleep(300)
-            scenario.onActivity{a->captureShot(a,"move-mode-renumbered")}
+            scenario.onActivity{a->
+                captureShot(a,"move-mode-renumbered")
+                val zones=f(a,"zones").get(a)as List<Zone>
+                MainActivity::class.java.getDeclaredMethod("editZoneAction",Zone::class.java,Int::class.javaPrimitiveType).apply{isAccessible=true}.invoke(a,zones.first(),8)
+                val first=findButton(a.window.decorView,"0 · Avant le premier")!!
+                assertTrue("The selected block is not first yet",first.isEnabled)
+            }
+            ins.waitForIdleSync()
+            scenario.onActivity{a->
+                val zones=f(a,"zones").get(a)as List<Zone>
+                captureShot(a,"move-mode-position-zero")
+                assertTrue(findButton(a.window.decorView,"0 · Avant le premier")!!.performClick())
+                assertEquals(listOf(zones.first().id,zones.last().id),f(a,"order").get(a))
+                assertEquals(zones,(f(a,"canvas").get(a)as PageCanvas).zones)
+                assertEquals(0,f(a,"moving").getInt(a))
+            }
         }
         File(c.filesDir,"current.pdf").delete();SessionStore(c).clear()
     }

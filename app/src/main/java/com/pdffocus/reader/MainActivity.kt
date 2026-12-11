@@ -62,6 +62,15 @@ class MainActivity:Activity() {
     private lateinit var pageSeekTotal:TextView
     private var count=0;private var page=0;private var zones=listOf<Zone>();private var order=listOf<Int>()
     private var preview:Bitmap?=null;private var readingBitmap:Bitmap?=null
+    private var pageOnly=false
+    private var orderBeforeRemoval:List<Int>?=null
+    private val removing get()=orderBeforeRemoval!=null
+    // Transient crops for BD/Manga view and its images in OCR mode. The prepared frames stay intact.
+    private var comicReadingCrops:Map<Int,Box> = emptyMap()
+    private var bubbleMarks=emptyList<ComicBubbles.Mark>()
+    @Volatile private var bubbleAnalysis=0
+    private var bubblePage=-1
+    private val bubbleWorker=Executors.newSingleThreadExecutor()
     private var frameIndex=0;private var reading=false;private var busy=false
     private var articleIds:List<Int>?=null
     private var articleReason=""
@@ -154,7 +163,7 @@ class MainActivity:Activity() {
         controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(10));background=shape(Color.WHITE,22);elevation=dp(5).toFloat()};root.addView(controls)
         setContentView(root)
         detectionWorker.execute{try{val local=loadRepair();main.post{if(!isDestroyed)repair=local}}catch(_:Exception){}}
-        canvas.onZoneTap={z->if(!busy&&!reading){if(articleIds!=null){articleIds=ReadingLayout.toggle(articleIds!!,z.id);canvas.selection=articleIds!!;updateControls()}else if(merging){mergeIds=if(z.id in mergeIds)mergeIds-z.id else mergeIds+z.id;canvas.mergeIds=mergeIds;updateControls()}else if(moving!=0){if(z.id in order&&z.id!=moving){order=BlockMove.after(order,moving,z.id);orderTouched=true;frameIndex=0;scrollPosition=0;finishMove(true)}else updateControls()}else{order=ReadingLayout.toggle(order,z.id);orderTouched=true;frameIndex=0;scrollPosition=0;sync()}}}
+        canvas.onZoneTap={z->if(!busy&&!reading){if(articleIds!=null){articleIds=ReadingLayout.toggle(articleIds!!,z.id);canvas.selection=articleIds!!;updateControls()}else if(merging){mergeIds=if(z.id in mergeIds)mergeIds-z.id else mergeIds+z.id;canvas.mergeIds=mergeIds;updateControls()}else if(moving!=0){if(z.id in order&&z.id!=moving)commitMove(BlockMove.after(order,moving,z.id))else updateControls()}else{order=ReadingLayout.toggle(order,z.id);orderTouched=true;frameIndex=0;scrollPosition=0;sync()}}}
         canvas.onZoneSweep={z->if(!busy&&!reading&&moving==0&&adjusting==null&&!adding){if(articleIds!=null){if(z.id !in articleIds!!){articleIds=articleIds!!+z.id;canvas.selection=articleIds!!;updateControls()}}else if(merging){mergeIds=mergeIds+z.id;canvas.mergeIds=mergeIds;updateControls()}else if(z.id !in order){order=order+z.id;orderTouched=true;frameIndex=0;scrollPosition=0;sync()}}}
         canvas.onZoneSweepRemove={z->if(!busy&&!reading&&moving==0&&adjusting==null&&!adding&&articleIds==null&&!merging){if(z.id in order){order=order-z.id;orderTouched=true;frameIndex=0;scrollPosition=0;sync()}}}
         canvas.onZoneLongPress={z->if(!busy&&!reading&&!merging&&moving==0&&articleIds==null&&adjusting==null)editZone(z)}
@@ -201,6 +210,10 @@ class MainActivity:Activity() {
         label.startsWith("Texte OCR")||label.startsWith("OCR brut")->"text"
         label.startsWith("Réglages")->"settings"
         label.startsWith("Partager")->"share"
+        label=="Page seule"->"document"
+        label=="Afficher les blocs"->"splitv"
+        label.startsWith("Retirer")->"minus"
+        label=="Terminer"->"check"
         label.startsWith("Ordre")->"order"
         label.startsWith("Fusion")->"merge"
         label.startsWith("Regrouper")->"group"
@@ -233,7 +246,7 @@ class MainActivity:Activity() {
     }
     private fun modeLabel(mode:PageMode)=when(mode){PageMode.AUTO->"Auto";PageMode.COMIC->"BD";PageMode.MANGA->"Manga";PageMode.JOURNAL->"Journal";PageMode.BOOK->"Livre";PageMode.MANUAL->"Manuel"}
     private fun updateModeControls(){
-        modeControls.removeAllViews();modeControls.visibility=if(reading||adding||merging||moving!=0||adjusting!=null||articleIds!=null)View.GONE else View.VISIBLE
+        modeControls.removeAllViews();modeControls.visibility=if(pageOnly||removing||reading||adding||merging||moving!=0||adjusting!=null||articleIds!=null)View.GONE else View.VISIBLE
         val strip=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
         for(mode in listOf(PageMode.AUTO,PageMode.COMIC,PageMode.MANGA,PageMode.JOURNAL,PageMode.BOOK,PageMode.MANUAL)){
             val b=button(modeLabel(mode)){choosePageMode(mode)}.apply{
@@ -245,7 +258,7 @@ class MainActivity:Activity() {
         modeControls.addView(text(if(pageMode==PageMode.MANUAL)"Manuel : aucun choix auto · T Texte · ▧ Image · ▣ Case" else "T Texte · ▧ Image · ▣ Case · ◇ Complément",10).apply{setPadding(dp(3),dp(2),0,0)})
     }
     private fun choosePageMode(mode:PageMode){
-        if(mode==pageMode)return
+        if(mode==pageMode&&mode!=PageMode.COMIC&&mode!=PageMode.MANGA)return
         if(reading||adding||merging||moving!=0||adjusting!=null)return
         if(mode==PageMode.MANUAL){pageMode=mode;autoProposed=false;orderTouched=true;sync(pageReady||(!busy&&!detecting));return}
         if(count==0){pageMode=mode;updateControls();return}
@@ -259,27 +272,47 @@ class MainActivity:Activity() {
         val actions=LinearLayout(this)
         val apply=button("Appliquer",true){
             if(token!=generation)return@button
-            zones=proposed;order=proposedOrder;recognizedWords=words;pageMode=mode;autoProposed=order.isNotEmpty();orderTouched=false;frameIndex=0;scrollPosition=0;chunkPlan=emptyList();rawChunks.clear();improvedChunks.clear();secondChunks.clear();sync();canvas.animateSelectionOrder();dialog.dismiss()
+            clearBubbles();zones=proposed;order=proposedOrder;recognizedWords=words;pageMode=mode;autoProposed=order.isNotEmpty();orderTouched=false;frameIndex=0;scrollPosition=0;chunkPlan=emptyList();rawChunks.clear();improvedChunks.clear();secondChunks.clear();sync();canvas.animateSelectionOrder();dialog.dismiss()
         }.apply{isEnabled=false}
         actions.addView(button("Annuler"){dialog.dismiss()},LinearLayout.LayoutParams(0,dp(48),1f));actions.addView(apply,LinearLayout.LayoutParams(0,dp(48),1f));panel.addView(actions)
         dialog.setContentView(panel);dialog.setOnDismissListener{cancelled.set(true);if(modePreviewDialog===dialog)modePreviewDialog=null;sample.image=null};dialog.show();dialog.window?.apply{setBackgroundDrawableResource(android.R.color.transparent);setLayout(-1,(resources.displayMetrics.heightPixels*.9f).toInt())}
         val copy=bitmap.copy(Bitmap.Config.ARGB_8888,false)
-        detectionWorker.execute{try{val engine=ZoneDetector(applicationContext);val found=engine.detect(copy,mode){cancelled.get()||token!=generation};val next=if(mode==PageMode.BOOK)found else TextCoverage.bridgeColumnGaps(found);val ids=if(mode!=PageMode.AUTO||autoSelect)PageReadingOrder.propose(next,mode)else emptyList();words=engine.words
+        detectionWorker.execute{try{val engine=ZoneDetector(applicationContext);val found=engine.detect(copy,mode){cancelled.get()||token!=generation};val next=if(mode==PageMode.MANUAL)TextCoverage.bridgeColumnGaps(found) else found;val ids=if(mode!=PageMode.AUTO||autoSelect)PageReadingOrder.propose(next,mode)else emptyList();words=engine.words
             main.post{if(!cancelled.get()&&token==generation&&!isDestroyed){proposed=next;proposedOrder=ids;sample.zones=next;sample.selection=ids;hint.text=when(mode){PageMode.COMIC,PageMode.MANGA->"Toute la page est couverte. Vérifiez les coupes, surtout sans cadres nets. Appliquer remplacera les blocs et le parcours de cette page.";PageMode.BOOK->"Paragraphes proposés dans l'ordre. Appliquer remplacera les blocs et le parcours de cette page.";else->"${next.size} blocs proposés. Appliquer remplacera les blocs et le parcours de cette page."};apply.isEnabled=next.isNotEmpty()}}
         }catch(_:Exception){main.post{if(!cancelled.get())hint.text="Préparation indisponible. Vos blocs et votre ordre sont inchangés."}}finally{copy.recycle()}}
     }
+    private fun setPageOnly(value:Boolean){
+        pageOnly=value
+        canvas.showOverlays=!value
+        updateControls()
+    }
+    private fun startRemoval(){
+        if(busy||reading||removing||order.isEmpty())return
+        orderBeforeRemoval=order
+        canvas.removeSelectionMode=true
+        updateControls()
+    }
+    private fun clearRemovalMode(){
+        orderBeforeRemoval=null
+        canvas.removeSelectionMode=false
+    }
+    private fun finishRemoval(){clearRemovalMode();sync(false)}
+    private fun undoRemovals(){
+        val original=orderBeforeRemoval?:return
+        order=original;orderTouched=true;frameIndex=0;scrollPosition=0;sync()
+    }
     private fun updateControls(){
         updateModeControls()
-        detectionSpinner.visibility=if(detecting&&!reading)View.VISIBLE else View.GONE
+        detectionSpinner.visibility=if(detecting&&!reading&&!pageOnly)View.VISIBLE else View.GONE
         changePdfButton.isEnabled=!documentLoading
         controls.removeAllViews();controls.isEnabled=true;pages.removeAllViews();pages.visibility=if(reading||adjusting!=null||merging||moving!=0||articleIds!=null||adding)View.GONE else View.VISIBLE
-        autoButton.visibility=if(pageMode==PageMode.AUTO&&count>0&&!reading&&articleIds==null&&!merging&&moving==0&&adjusting==null&&!adding)View.VISIBLE else View.GONE
-        clearSelection.visibility=if(count>0&&!reading&&order.isNotEmpty()&&articleIds==null&&!merging&&moving==0&&adjusting==null&&!adding)View.VISIBLE else View.GONE
-        title.text=when{reading&&ocrReading->"Texte OCR";reading->"Lecture";articleIds!=null->"Article proposé";merging->"Fusionner des blocs";moving!=0->"Déplacer un bloc";adjusting!=null->"Ajuster le cadre";count>0->"Préparer ma lecture";else->applicationInfo.loadLabel(packageManager).toString()}
+        autoButton.visibility=if(!pageOnly&&!removing&&pageMode==PageMode.AUTO&&count>0&&!reading&&articleIds==null&&!merging&&moving==0&&adjusting==null&&!adding)View.VISIBLE else View.GONE
+        clearSelection.visibility=if(!pageOnly&&!removing&&count>0&&!reading&&order.isNotEmpty()&&articleIds==null&&!merging&&moving==0&&adjusting==null&&!adding)View.VISIBLE else View.GONE
+        title.text=when{reading&&ocrReading->"Texte OCR";reading->"Lecture";articleIds!=null->"Article proposé";merging->"Fusionner des blocs";moving!=0->"Déplacer un bloc";adjusting!=null->"Ajuster le cadre";removing->"Retirer du parcours";count>0->"Préparer ma lecture";else->applicationInfo.loadLabel(packageManager).toString()}
         info.text=if(count>0)"Page ${page+1} sur $count" else "Lecture privée, hors ligne"
         title.typeface=Typeface.create(if(reading)"sans-serif-medium" else "serif",Typeface.NORMAL)
         title.textSize=if(reading)18f else 21f
-        status.visibility=if(reading&&!ocrReading)View.GONE else View.VISIBLE
+        status.visibility=if((!reading&&pageOnly)||(reading&&!ocrReading))View.GONE else View.VISIBLE
         status.textSize=if(reading)11f else 13f
         status.setPadding(dp(16),dp(if(reading)1 else 4),dp(16),dp(if(reading)1 else 4))
         if(reading&&ocrReading)status.text="OCR ${if(enhancedOcr)"amélioré" else "brut"} · erreurs possibles"
@@ -315,6 +348,7 @@ class MainActivity:Activity() {
         if(moving!=0){
             status.text="Déplacement · bloc ${order.indexOf(moving)+1} en pointillés · touchez le bloc après lequel il passera"
             controls.addView(text("Le parcours passe en violet. Seul l'ordre de lecture change, les cadres restent en place.",12))
+            row(button("0 · Avant le premier",true){commitMove(BlockMove.first(order,moving))}.apply{isEnabled=order.firstOrNull()!=moving})
             row(button("Annuler"){finishMove(false)})
             return
         }
@@ -351,14 +385,37 @@ class MainActivity:Activity() {
             row(button("Annuler le cadrage"){adding=false;replaceId=null;canvas.drawMode=false;sync()})
         }else{
             val read=button("Lire (${order.size})",true){startReader()}.apply{isEnabled=order.isNotEmpty()&&!busy}
-            row(button("Ajouter"){adding=true;canvas.drawMode=true;updateControls()},button("Ordre"){showOrder()},button("Fusionner"){(order.firstOrNull()?.let{id->zones.find{it.id==id}}?:zones.firstOrNull())?.let{beginMerge(it)}}.apply{isEnabled=zones.isNotEmpty()},button("Regrouper"){showAutoGroups()}.apply{isEnabled=zones.isNotEmpty()})
-            row(read)
-            controls.addView(text("Maintenez-glissez pour choisir · Deux doigts pour retirer · Double tap pour corriger",11))
+            if(!pageOnly&&!removing){
+                row(button("Ajouter"){adding=true;canvas.drawMode=true;updateControls()},button("Ordre"){showOrder()},button("Fusionner"){(order.firstOrNull()?.let{id->zones.find{it.id==id}}?:zones.firstOrNull())?.let{beginMerge(it)}}.apply{isEnabled=zones.isNotEmpty()},button("Regrouper"){showAutoGroups()}.apply{isEnabled=zones.isNotEmpty()})
+            }
+            val pageView=button(if(pageOnly)"Afficher les blocs" else "Page seule"){setPageOnly(!pageOnly)}.apply{
+                isEnabled=!documentLoading&&(pageOnly||pageReady||detecting)
+                tooltipText=if(pageOnly)"Retrouver les blocs et l'ordre de lecture" else "Masquer les cadres et les numéros sans changer le parcours"
+            }
+            if(removing){
+                status.text="Touchez les blocs numérotés à retirer. Les cadres restent en place."
+                row(button("Annuler les retraits"){undoRemovals()}.apply{isEnabled=order!=orderBeforeRemoval},button("Terminer",true){finishRemoval()})
+            }else if(pageOnly){
+                row(pageView,read)
+            }else{
+                val remove=button("Retirer"){startRemoval()}.apply{
+                    isEnabled=order.isNotEmpty();contentDescription="Retirer du parcours";tooltipText="Retirer du parcours"
+                }
+                row(pageView,remove,read)
+                controls.addView(text("Maintenez-glissez pour choisir · Deux doigts pour retirer · Double tap pour corriger",11))
+            }
             val prev=button("Précédente"){loadPage(page-1)}.apply{isEnabled=page>0&&!documentLoading}
             val next=button("Suivante"){loadPage(page+1)}.apply{isEnabled=page<count-1&&!documentLoading}
             pages.addView(prev,LinearLayout.LayoutParams(0,dp(44),1f))
             pages.addView(button("Pages ${page+1}/$count"){showPageSummary()},LinearLayout.LayoutParams(0,dp(44),1f))
             pages.addView(next,LinearLayout.LayoutParams(0,dp(44),1f))
+            // Keep the navigation row and page-only control usable during detection.
+            if(busy){
+                val enabled=pageView.isEnabled
+                setEnabledRecursive(controls,false)
+                pageView.isEnabled=enabled
+                refreshPageNav();return
+            }
         }
         setEnabledRecursive(controls,!busy)
         refreshPageNav()
@@ -367,8 +424,22 @@ class MainActivity:Activity() {
     private lateinit var changePdfButton:Button
     private fun styleAutoButton(){(autoButton as AutoToggleButton).on=autoSelect}
     private fun setEnabledRecursive(v:View,enabled:Boolean){v.isEnabled=v.isEnabled&&enabled;if(v is android.view.ViewGroup)for(i in 0 until v.childCount)setEnabledRecursive(v.getChildAt(i),enabled)}
+    private fun analyzeBubbles(){
+        if(bubblePage==page||!pageReady||busy)return
+        val source=preview?:return
+        val panels=bubbleRegions(pageMode,zones)
+        if(panels.isEmpty())return
+        bubblePage=page
+        val copy=source.copy(Bitmap.Config.ARGB_8888,false);val token=++bubbleAnalysis
+        bubbleWorker.execute{
+            val result=try{ZoneDetector(applicationContext).comicBubbles(copy,panels){token!=bubbleAnalysis||isDestroyed}}catch(_:Exception){emptyList()}finally{copy.recycle()}
+            main.post{if(token==bubbleAnalysis&&!isDestroyed){bubbleMarks=result;canvas.bubbleMarks=result;reader.setBubbleMarks(result)}}
+        }
+    }
+    private fun clearBubbles(){bubbleAnalysis++;bubblePage=-1;bubbleMarks=emptyList();canvas.bubbleMarks=emptyList();reader.setBubbleMarks(emptyList())}
     private fun sync(save:Boolean=true){
         canvas.zones=zones;canvas.selection=articleIds?:order
+        analyzeBubbles()
         info.text="Page ${page+1} sur $count"
         title.text=documentTitle
         if(!reading&&!busy)status.text=if(adding)"Cadrage manuel" else "${zones.size} blocs proposés · ${order.size} choisis ${if(autoProposed&&!orderTouched)"automatiquement" else "dans votre ordre"}"
@@ -389,7 +460,10 @@ class MainActivity:Activity() {
     }
     private fun openDocument(name:String,write:(File)->Unit){
         pageSummary?.dismiss()
+        clearRemovalMode()
+        clearBubbles()
         reader.clear();reader.visibility=View.GONE;canvas.visibility=View.VISIBLE;detector?.cancel();detecting=false;pageReady=false;documentLoading=true
+        pageOnly=false;canvas.showOverlays=true
         val token=++generation;busy=true;reading=false;canvas.reading=false;canvas.image=preview;status.text="Ouverture du document…";updateControls()
         worker.execute{
             val temp=File(cacheDir,"import-$token.pdf")
@@ -418,6 +492,8 @@ class MainActivity:Activity() {
         pageSummary?.dismiss()
         articleIds=null;articleReason="";readingColors.clear()
         if(index !in 0 until count)return
+        clearRemovalMode()
+        clearBubbles()
         if(pageReady)saveSession()
         canvas.finishSelectionReveal()
         pendingNew=null;merging=false;mergeIds=emptySet();canvas.mergeMode=false;canvas.mergeIds=emptySet();moving=0;canvas.moveMode=false;canvas.moveId=0;adjusting=null;canvas.adjustingZone=null;canvas.editBox=null;detector?.cancel();ocrRun++;chunkPlan=emptyList();rawChunks.clear();improvedChunks.clear();secondChunks.clear();ocrNotice="";detecting=false;pageReady=false;recognizedWords=null;ocrLoading=false;autoProposed=false;orderTouched=false
@@ -434,7 +510,7 @@ class MainActivity:Activity() {
                     if(token!=generation||isDestroyed){image.recycle();return@post}
                     val old=preview;preview=image;canvas.image=image;old?.recycle();readingBitmap?.recycle();readingBitmap=null
                     info.text="Page ${index+1} sur $count";title.text=documentTitle
-                    if(savedSession!=null){if(pageMode==requestedMode)pageMode=savedSession.mode;zones=if(savedSession.mode==PageMode.BOOK)savedSession.zones else TextCoverage.bridgeColumnGaps(savedSession.zones);order=savedSession.order.filter{id->zones.any{it.id==id}};frameIndex=savedSession.frame;scrollPosition=savedSession.scroll;pageReady=true;busy=false;sync()}
+                    if(savedSession!=null){if(pageMode==requestedMode)pageMode=savedSession.mode;zones=savedSession.zones;order=savedSession.order.filter{id->zones.any{it.id==id}};frameIndex=savedSession.frame;scrollPosition=savedSession.scroll;pageReady=true;busy=false;sync()}
                     else{
                         busy=true;detecting=true;status.text="Détection locale en cours. Vous pouvez changer de page.";updateControls()
                         val ocrImage=image.copy(Bitmap.Config.ARGB_8888,false)
@@ -444,7 +520,7 @@ class MainActivity:Activity() {
                                 val engine=ZoneDetector(applicationContext)
                                 synchronized(this@MainActivity){if(token!=generation)return@detection;detector=engine}
                                 val result=engine.detect(ocrImage,requestedMode){token!=generation}
-                                main.post{if(token==generation&&!isDestroyed){detector=null;detecting=false;recognizedWords=engine.words;zones=if(requestedMode==PageMode.BOOK)result else TextCoverage.bridgeColumnGaps(result);order=if((requestedMode!=PageMode.AUTO||autoSelect)&&requestedMode!=PageMode.MANUAL&&pageMode!=PageMode.MANUAL)PageReadingOrder.propose(zones,requestedMode)else emptyList();autoProposed=order.isNotEmpty();frameIndex=0;pageReady=true;busy=false;sync();if(autoProposed)canvas.animateSelectionOrder();if(zones.isEmpty())status.text="Aucun bloc trouvé. Utilisez + Bloc pour tracer une zone."}}
+                                main.post{if(token==generation&&!isDestroyed){detector=null;detecting=false;recognizedWords=engine.words;zones=if(requestedMode==PageMode.MANUAL)TextCoverage.bridgeColumnGaps(result) else result;order=if((requestedMode!=PageMode.AUTO||autoSelect)&&requestedMode!=PageMode.MANUAL&&pageMode!=PageMode.MANUAL)PageReadingOrder.propose(zones,requestedMode)else emptyList();autoProposed=order.isNotEmpty();frameIndex=0;pageReady=true;busy=false;sync();if(autoProposed)canvas.animateSelectionOrder();if(zones.isEmpty())status.text="Aucun bloc trouvé. Utilisez + Bloc pour tracer une zone."}}
                             }catch(_:Exception){main.post{if(token==generation&&!isDestroyed){detector=null;detecting=false;busy=false;pageReady=true;sync(false);status.text="Analyse indisponible. Tracez vos blocs avec + Bloc."}}}
                             finally{ocrImage.recycle()}
                         }
@@ -454,14 +530,31 @@ class MainActivity:Activity() {
         }
     }
     private val saveProgress=Runnable{if(reading&&pageReady)saveSession()}
+    private fun readingZones(bitmap:Bitmap):List<Zone>{
+        val grown=ReadingLayout.ordered(zones,order).map{z->if(z.kind==Kind.TEXT&&!z.manual)z.copy(box=TextCoverage.safeTextBox(bitmap,z.box))else z}
+        val vertical=if(pageMode==PageMode.JOURNAL||pageMode==PageMode.AUTO){
+            val lines=recognizedWords.orEmpty().map{it.line}.distinct().map{JournalTextBlocks.Line(it,"")}
+            JournalTextBlocks.alignVertical(grown,lines){a,b,lo,hi->TextCoverage.paperSeam(bitmap,a,b,lo,hi,lines)}
+        }else grown
+        return BlockSeams.align(bitmap,vertical)
+    }
     private fun startReader(){
         if(order.isEmpty()||busy)return
         val p=preview?:return;readingSettings=false;currentOrdinal=frameIndex;reading=true;canvas.visibility=View.GONE;reader.visibility=View.VISIBLE
         reader.endTitle="Fin de la page ${page+1}";reader.hasNextPage=page<count-1
-        val chosen=BlockSeams.align(p,ReadingLayout.ordered(zones,order).map{z->if(z.kind==Kind.TEXT&&!z.manual)z.copy(box=TextCoverage.safeTextBox(p,z.box))else z})
-        reader.setDocument(chosen.map{ReadingWhitespace.trim(p,it)},p.width,p.height,scrollPosition,chosen.associate{it.id to readingColor(it.box)},when{pageMode==PageMode.MANGA->-1;pageMode==PageMode.COMIC||pageMode==PageMode.AUTO&&chosen.any{it.panel}->1;else->0});if(ocrReading)prepareOcr();updateControls()
+        val chosen=readingZones(p)
+        val direction=when{pageMode==PageMode.MANGA->-1;pageMode==PageMode.COMIC||pageMode==PageMode.AUTO&&chosen.any{it.panel||it.complement}->1;else->0}
+        val display=if(direction!=0&&chosen.any{it.panel}){
+            val pixels=IntArray(p.width*p.height);p.getPixels(pixels,0,p.width,0,0,p.width,p.height)
+            ComicTrim.forReading(chosen,pixels,p.width,p.height)
+        }else chosen
+        comicReadingCrops=display.zip(chosen).filter{(shown,source)->shown.box!=source.box}.associate{(shown,_)->shown.id to shown.box}
+        reader.setDocument(display.map{ReadingWhitespace.trim(p,it)},p.width,p.height,scrollPosition,display.associate{it.id to readingColor(it.box)},direction,p)
+        reader.setBubbleMarks(bubbleMarks)
+        if(ocrReading)prepareOcr();updateControls()
     }
     private fun selectMode(mode:Int){
+        reader.closeBubble()
         ocrReading=mode==2;cleanReading=mode!=0
         getPreferences(0).edit().putBoolean("cleanReading",cleanReading).apply()
         if(ocrReading)prepareOcr(true)else {preview?.let{reader.setBackgrounds(ReadingLayout.ordered(zones,order).associate{it.id to readingColor(it.box)})};reader.showOcr(null);ocrRun++;detector?.cancel();ocrLoading=false}
@@ -505,8 +598,8 @@ class MainActivity:Activity() {
     private fun prepareOcr(force:Boolean=false){
         val p=preview?:return
         if(force&&ocrLoading){ocrRun++;detector?.cancel();ocrLoading=false}
-        val chosen=BlockSeams.align(p,ReadingLayout.ordered(zones,order).map{if(it.kind==Kind.TEXT&&!it.manual)it.copy(box=TextCoverage.safeTextBox(p,it.box))else it})
-        val newPlan=OcrChunks.plan(chosen,recognizedWords.orEmpty()){OcrRasterLines.chunks(p,it)}
+        val chosen=readingZones(p)
+        val newPlan=OcrChunks.plan(chosen.map{z->comicReadingCrops[z.id]?.let{z.copy(box=it)}?:z},recognizedWords.orEmpty()){OcrRasterLines.chunks(p,it)}
         if(chunkPlan!=newPlan){ocrRun++;detector?.cancel();ocrLoading=false;chunkPlan=newPlan;rawChunks.clear();improvedChunks.clear();secondChunks.clear();for(c in chunkPlan)if(c.words.isNotEmpty())rawChunks[c.key]=c.words}
         ocrNotice="";displayOcr(force);updateControls()
         if(ocrLoading)return
@@ -554,7 +647,7 @@ class MainActivity:Activity() {
             finally{second?.close();image.recycle()}
         }
     }
-    private fun exitReader(){ocrRun++;detector?.cancel();ocrLoading=false;saveSession();reader.clear();reader.visibility=View.GONE;canvas.visibility=View.VISIBLE;++generation;reading=false;busy=false;canvas.reading=false;canvas.image=preview;readingBitmap?.recycle();readingBitmap=null;sync()}
+    private fun exitReader(){comicReadingCrops=emptyMap();ocrRun++;detector?.cancel();ocrLoading=false;saveSession();reader.clear();reader.visibility=View.GONE;canvas.visibility=View.VISIBLE;++generation;reading=false;busy=false;canvas.reading=false;canvas.image=preview;readingBitmap?.recycle();readingBitmap=null;sync()}
     private data class GroupUndo(val page:Int,val zones:List<Zone>,val order:List<Int>,val applied:AutoGrouping.Result)
     private var groupUndo:GroupUndo?=null
     private var groupDialog:Dialog?=null
@@ -592,6 +685,7 @@ class MainActivity:Activity() {
     }
     private fun beginMerge(z:Zone){merging=true;mergeIds=setOf(z.id);canvas.mergeMode=true;canvas.mergeIds=mergeIds;updateControls()}
     private fun beginMove(z:Zone){moving=z.id;canvas.moveMode=true;canvas.moveId=z.id;updateControls()}
+    private fun commitMove(next:List<Int>){order=next;orderTouched=true;frameIndex=0;scrollPosition=0;finishMove(true)}
     private fun finishMove(apply:Boolean){val placed=apply;moving=0;canvas.moveMode=false;canvas.moveId=0;if(placed)toast("Bloc déplacé · ordre de lecture mis à jour");sync(apply)}
     private fun confirmMerge(){
         val chosen=zones.filter{it.id in mergeIds};if(chosen.size<2)return
@@ -643,7 +737,7 @@ class MainActivity:Activity() {
         action("Séparer haut / bas","Placez la ligne, puis confirmez les deux blocs.","splith",3)
         action("Proposer cet article","Suggère les blocs de cette page, à vérifier avant ajout.","book",7)
         action("Fusionner avec d'autres blocs","Choisissez les blocs à réunir dans un seul cadre.","merge",4)
-        action("Déplacer à une autre position","Touchez ensuite le bloc après lequel il sera lu.","move",8)
+        action("Déplacer à une autre position","Placez-le avant le premier ou touchez le bloc après lequel il sera lu.","move",8)
         section("AFFICHAGE DU BLOC")
         action("Traiter comme ${if(z.kind==Kind.TEXT)"image" else "texte"}",if(z.kind==Kind.TEXT)"Conserve le bloc en image, même en mode OCR." else "Permet la reconnaissance du texte en mode OCR.",if(z.kind==Kind.TEXT)"image" else "text",1)
         action("Supprimer le bloc","Retire la zone et sa place dans le parcours.","trash",5,danger=true)
@@ -789,12 +883,12 @@ class MainActivity:Activity() {
         entry("close","Supprimer le document local",null,danger=true){clearDocument()}
         section("Blocs de la page")
         val hasPage=count>0
-        entry("add","Ajouter un bloc","Tracez vous-même un bloc sur la page.",enabled=hasPage&&!busy){adding=true;canvas.drawMode=true;updateControls()}
-        entry("order","Voir l'ordre de lecture","Vérifiez et corrigez votre parcours.",enabled=hasPage){showOrder()}
-        entry("merge","Fusionner des blocs","Réunissez à la main plusieurs blocs en un seul.",enabled=zones.isNotEmpty()){(order.firstOrNull()?.let{id->zones.find{it.id==id}}?:zones.firstOrNull())?.let{beginMerge(it)}}
-        entry("group","Regrouper automatiquement","Propose des regroupements parmi les blocs choisis. Vous validez ceux à appliquer.",enabled=zones.isNotEmpty()){showAutoGroups()}
-        entry("refresh","Réessayer la détection","Relance la recherche des blocs de la page.",enabled=hasPage&&!busy){AlertDialog.Builder(this).setMessage("Remplacer les blocs et le parcours de cette page ?").setPositiveButton("Remplacer"){_,_->loadPage(page,true)}.setNegativeButton("Annuler",null).show()}
-        entry("undo","Annuler le dernier regroupement",null){undoAutoGroups()}
+        entry("add","Ajouter un bloc","Tracez vous-même un bloc sur la page.",enabled=hasPage&&!busy&&!pageOnly&&!removing){adding=true;canvas.drawMode=true;updateControls()}
+        entry("order","Voir l'ordre de lecture","Vérifiez et corrigez votre parcours.",enabled=hasPage&&!pageOnly&&!removing){showOrder()}
+        entry("merge","Fusionner des blocs","Réunissez à la main plusieurs blocs en un seul.",enabled=zones.isNotEmpty()&&!pageOnly&&!removing){(order.firstOrNull()?.let{id->zones.find{it.id==id}}?:zones.firstOrNull())?.let{beginMerge(it)}}
+        entry("group","Regrouper automatiquement","Propose des regroupements parmi les blocs choisis. Vous validez ceux à appliquer.",enabled=zones.isNotEmpty()&&!pageOnly&&!removing){showAutoGroups()}
+        entry("refresh","Réessayer la détection","Relance la recherche des blocs de la page.",enabled=hasPage&&!busy&&!pageOnly&&!removing){AlertDialog.Builder(this).setMessage("Remplacer les blocs et le parcours de cette page ?").setPositiveButton("Remplacer"){_,_->loadPage(page,true)}.setNegativeButton("Annuler",null).show()}
+        entry("undo","Annuler le dernier regroupement",null,enabled=!pageOnly&&!removing){undoAutoGroups()}
         section("Aide")
         entry("help","Revoir le didacticiel","Les quatre gestes à essayer sur le document d'exemple."){startTutorial()}
         entry("info","Confidentialité et aide",null){AlertDialog.Builder(this).setTitle(applicationInfo.loadLabel(packageManager).toString()).setMessage("Le PDF, les zones et les parcours restent sur cet appareil. Aucune permission Internet, publicité ou compte. Une copie privée du dernier PDF est conservée pour reprendre la lecture.\n\nLa détection peut manquer ou fusionner des zones. + Bloc permet de cadrer à la main ; un double tap ouvre la correction. Maintenez et glissez pour choisir plusieurs blocs. Pincez pour zoomer et faites glisser la page agrandie.\n\nLe zoom ne recrée pas les détails d'un scan flou. Le résultat dépend du document et des capacités de votre téléphone.").setPositiveButton("Fermer",null).show()}
@@ -818,7 +912,7 @@ class MainActivity:Activity() {
         startActivity(android.content.Intent(this,TutorialActivity::class.java))
     }
 
-    private fun clearDocument(){if(busy){toast("Attendez la fin de l’analyse avant de supprimer.");return};AlertDialog.Builder(this).setTitle("Supprimer la copie locale ?").setMessage("Le fichier original n'est pas modifié. Le parcours enregistré sera effacé.").setPositiveButton("Supprimer"){_,_->++generation;main.removeCallbacks(saveProgress);reader.clear();reader.visibility=View.GONE;canvas.visibility=View.VISIBLE;pageReady=false;worker.execute{document?.close();document=null;File(filesDir,"current.pdf").delete()};count=0;store.clear();preview?.recycle();preview=null;readingBitmap?.recycle();readingBitmap=null;canvas.image=null;canvas.zones=emptyList();canvas.selection=emptyList();reading=false;busy=false;title.text=applicationInfo.loadLabel(packageManager).toString();info.text="Sans compte et hors ligne";status.text="Document local supprimé.";updateControls()}.setNegativeButton("Annuler",null).show()}
+    private fun clearDocument(){if(busy){toast("Attendez la fin de l’analyse avant de supprimer.");return};AlertDialog.Builder(this).setTitle("Supprimer la copie locale ?").setMessage("Le fichier original n'est pas modifié. Le parcours enregistré sera effacé.").setPositiveButton("Supprimer"){_,_->++generation;main.removeCallbacks(saveProgress);reader.clear();reader.visibility=View.GONE;canvas.visibility=View.VISIBLE;clearRemovalMode();pageOnly=false;canvas.showOverlays=true;clearBubbles();pageReady=false;worker.execute{document?.close();document=null;File(filesDir,"current.pdf").delete()};count=0;store.clear();preview?.recycle();preview=null;readingBitmap?.recycle();readingBitmap=null;canvas.image=null;canvas.zones=emptyList();canvas.selection=emptyList();reading=false;busy=false;title.text=applicationInfo.loadLabel(packageManager).toString();info.text="Sans compte et hors ligne";status.text="Document local supprimé.";updateControls()}.setNegativeButton("Annuler",null).show()}
     /** Full privacy policy on the project's public page, opened in the browser: the app itself
      *  keeps no Internet permission. */
     private fun openPrivacyPolicy()=startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://manudss.github.io/pdf-focus-reader/confidentialite.html")))
@@ -833,8 +927,10 @@ class MainActivity:Activity() {
         if(articleIds!=null){finishArticle(false);return true}
         if(merging){finishMerge(false);return true}
         if(adjusting!=null){finishAdjustment(false);return true}
-        if(reading){exitReader();return true}
+        if(reading){if(!reader.closeBubble())exitReader();return true}
         if(adding){adding=false;replaceId=null;canvas.drawMode=false;sync();return true}
+        if(pageOnly){setPageOnly(false);return true}
+        if(removing){finishRemoval();return true}
         return false
     }
     @Deprecated("Activity back callback")
@@ -846,5 +942,5 @@ class MainActivity:Activity() {
     // contract. On Android 16 (target 36) it is never called at all.
     @android.annotation.SuppressLint("GestureBackNavigation")
     override fun onBackPressed(){if(!leaveCurrentMode())super.onBackPressed()}
-    override fun onDestroy(){if(Build.VERSION.SDK_INT>=33){systemBackCallback?.let{onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)};systemBackCallback=null};modePreviewDialog?.dismiss();articleShareDialog?.dismiss();canvas.finishSelectionReveal();pageSummary?.dismiss();editDialog?.dismiss();main.removeCallbacks(saveProgress);if(pageReady)saveSession();reader.clear();++generation;detector?.cancel();detectionWorker.shutdown();super.onDestroy();worker.execute{document?.close();document=null};worker.shutdown()}
+    override fun onDestroy(){bubbleAnalysis++;bubbleWorker.shutdown();if(Build.VERSION.SDK_INT>=33){systemBackCallback?.let{onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)};systemBackCallback=null};modePreviewDialog?.dismiss();articleShareDialog?.dismiss();canvas.finishSelectionReveal();pageSummary?.dismiss();editDialog?.dismiss();main.removeCallbacks(saveProgress);if(pageReady)saveSession();reader.clear();++generation;detector?.cancel();detectionWorker.shutdown();super.onDestroy();worker.execute{document?.close();document=null};worker.shutdown()}
 }
