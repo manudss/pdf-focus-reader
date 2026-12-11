@@ -136,6 +136,8 @@ class ReaderDeviceTest {
         val updated=ZoneDetector(c).detect(b,PageMode.JOURNAL){false}
         assertTrue("The baseline must have proposed margin clutter",old.any{it.kind==Kind.TEXT&&it.box.top>.938f})
         assertFalse("Short page footers should be out of the proposed blocks",updated.any{it.kind==Kind.TEXT&&it.box.top>.938f})
+        val body=updated.filter{it.kind==Kind.TEXT&&it.box.top>.21f&&it.box.bottom<.74f}
+        assertEquals("Each short column heading should join its column without merging across gutters",3,body.size)
         for(x in listOf(.17f,.49f,.82f))assertTrue("Article column must be covered",updated.any{it.kind==Kind.TEXT&&it.box.contains(x,.49f)})
         assertTrue("Main headline remains selectable",updated.any{it.kind==Kind.TEXT&&it.box.contains(.28f,.107f)})
         assertEquals(old.filter{it.kind==Kind.IMAGE}.map{it.box},updated.filter{it.kind==Kind.IMAGE}.map{it.box})
