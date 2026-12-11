@@ -16,6 +16,17 @@ class PageCanvas(context:Context):View(context) {
     fun animateSelectionOrder(){revealHandler.removeCallbacks(revealNext);revealedSelections=0;invalidate();if(selection.isNotEmpty())revealHandler.postDelayed(revealNext,100)}
     fun finishSelectionReveal(){revealHandler.removeCallbacks(revealNext);revealedSelections=Int.MAX_VALUE;invalidate()}
     override fun onDetachedFromWindow(){finishSelectionReveal();super.onDetachedFromWindow()}
+    /** Single taps remove only chosen blocks. Consecutive taps are never treated as correction. */
+    var removeSelectionMode=false
+        set(value){
+            if(field==value)return
+            field=value
+            val now=android.os.SystemClock.uptimeMillis()
+            val cancel=MotionEvent.obtain(now,now,MotionEvent.ACTION_CANCEL,0f,0f,0)
+            gestures.onTouchEvent(cancel);cancel.recycle()
+            gestures.setOnDoubleTapListener(if(value)null else gestureListener)
+            contentDescription=if(value)"Page PDF. Touchez un bloc numéroté pour le retirer du parcours. Pincez pour zoomer." else PAGE_DESCRIPTION
+        }
     var reading=false;set(value){field=value;resetZoom()}
     var drawMode=false;set(value){field=value;draft=null;invalidate()}
     var mergeMode=false;set(value){field=value;invalidate()}
@@ -82,11 +93,21 @@ class PageCanvas(context:Context):View(context) {
         override fun onScaleBegin(d:ScaleGestureDetector)=!twoHold&&!twoSweeping
         override fun onScale(d:ScaleGestureDetector):Boolean {zoom=(zoom*d.scaleFactor).coerceIn(1f,6f);invalidate();return true}
     })
-    private val gestures=GestureDetector(context,object:GestureDetector.SimpleOnGestureListener(){
+    private val gestureListener=object:GestureDetector.SimpleOnGestureListener(){
         override fun onDown(e:android.view.MotionEvent):Boolean{multiTouch=false;return true}
         override fun onScroll(a:MotionEvent?,b:MotionEvent,dx:Float,dy:Float):Boolean {if(zoom>1f){panX-=dx;panY-=dy;invalidate()};return true}
-        override fun onSingleTapConfirmed(e:MotionEvent):Boolean {if(!reading&&editBox==null){point(e)?.let{p->ReadingLayout.smallestHit(zones,p.x,p.y)?.let{onZoneTap?.invoke(it)}}};return true}
-        override fun onLongPress(e:MotionEvent){if(!reading&&editBox==null&&!drawMode&&!multiTouch)point(e)?.let{p->ReadingLayout.smallestHit(zones,p.x,p.y)?.let{z->sweeping=true;sweepLast=p;swept.clear();swept+=z.id;parent?.requestDisallowInterceptTouchEvent(true);performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);onZoneSweep?.invoke(z)}}}
+        override fun onSingleTapUp(e:MotionEvent):Boolean {
+            if(!removeSelectionMode||reading)return false
+            val b=image?:return false
+            val xy=floatArrayOf(e.x,e.y);inverse.mapPoints(xy)
+            val x=xy[0]/b.width;val y=xy[1]/b.height
+            if(x in 0f..1f&&y in 0f..1f){
+                ReadingLayout.smallestHit(zones,x,y)?.takeIf{it.id in selection}?.let{onZoneSweepRemove?.invoke(it)}
+            }
+            return true
+        }
+        override fun onSingleTapConfirmed(e:MotionEvent):Boolean {if(!removeSelectionMode&&!reading&&editBox==null){point(e)?.let{p->ReadingLayout.smallestHit(zones,p.x,p.y)?.let{onZoneTap?.invoke(it)}}};return true}
+        override fun onLongPress(e:MotionEvent){if(!removeSelectionMode&&!reading&&editBox==null&&!drawMode&&!multiTouch)point(e)?.let{p->ReadingLayout.smallestHit(zones,p.x,p.y)?.let{z->sweeping=true;sweepLast=p;swept.clear();swept+=z.id;parent?.requestDisallowInterceptTouchEvent(true);performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);onZoneSweep?.invoke(z)}}}
         override fun onDoubleTap(e:MotionEvent):Boolean{if(!reading&&editBox==null&&!drawMode&&!mergeMode&&!moveMode)point(e)?.let{p->ReadingLayout.smallestHit(zones,p.x,p.y)?.let{onZoneLongPress?.invoke(it)}};return true}
         override fun onFling(a:MotionEvent?,b:MotionEvent,vx:Float,vy:Float):Boolean{
             // Page change only when unzoomed: while zoomed, the same gesture pans the page.
@@ -94,8 +115,12 @@ class PageCanvas(context:Context):View(context) {
             return false
         }
 
-    })
-    init {setBackgroundColor(Color.rgb(245,243,240));contentDescription="Page PDF. Pincez pour zoomer ; touchez les blocs dans l'ordre. Maintenez puis glissez pour sélectionner. Maintenez deux doigts puis glissez pour retirer. Double tap pour corriger.";isFocusable=true}
+    }
+    private val gestures=GestureDetector(context,gestureListener)
+    private companion object {
+        const val PAGE_DESCRIPTION="Page PDF. Pincez pour zoomer ; touchez les blocs dans l'ordre. Maintenez puis glissez pour sélectionner. Maintenez deux doigts puis glissez pour retirer. Double tap pour corriger."
+    }
+    init {setBackgroundColor(Color.rgb(245,243,240));contentDescription=PAGE_DESCRIPTION;isFocusable=true}
     fun isZoomed()=zoom>1f
     fun resetZoom(){zoom=1f;panX=0f;panY=0f;invalidate()}
     fun zoomBy(f:Float){zoom=(zoom*f).coerceIn(1f,6f);invalidate()}
@@ -193,7 +218,7 @@ class PageCanvas(context:Context):View(context) {
         // Two-finger hold candidate: both fingers planted together, nearly still, no span change.
         if(e.actionMasked==MotionEvent.ACTION_POINTER_DOWN&&e.pointerCount==2){
             cancelTwoHold()
-            twoHold=!reading&&editBox==null&&!drawMode;twoAnchor=midpoint(e);twoAnchorSpan=span(e);twoPoints=removalPoints(e)
+            twoHold=!removeSelectionMode&&!reading&&editBox==null&&!drawMode;twoAnchor=midpoint(e);twoAnchorSpan=span(e);twoPoints=removalPoints(e)
             // End any one-finger tap/long-press before the two-finger recognizer takes over.
             val cancel=MotionEvent.obtain(e).apply{action=MotionEvent.ACTION_CANCEL};gestures.onTouchEvent(cancel);cancel.recycle()
             if(twoHold)handler.postDelayed(twoHoldRunnable,ViewConfiguration.getLongPressTimeout().toLong())

@@ -1201,6 +1201,56 @@ class ReaderDeviceTest {
             screenshot(scenario,"two-finger-columns-after")
         }
     }
+    @Test fun removeModeTapsOnlyChangeTheReadingOrder(){
+        val i=InstrumentationRegistry.getInstrumentation();val c=i.targetContext
+        writeThreePageFixture(c)
+        val zones=listOf(
+            Zone(1,Box(.06f,.08f,.94f,.16f),Kind.TEXT),
+            Zone(2,Box(.06f,.16f,.94f,.48f),Kind.TEXT),
+            Zone(3,Box(.06f,.49f,.94f,.89f),Kind.TEXT)
+        )
+        val chosen=listOf(2,1,3)
+        SessionStore(c).put(0,PageSession(zones,chosen,mode=PageMode.BOOK))
+        ActivityScenario.launch<MainActivity>(Intent(c,MainActivity::class.java)).use{scenario->
+            val end=System.currentTimeMillis()+15000;var ready=false
+            while(!ready&&System.currentTimeMillis()<end){
+                scenario.onActivity{a->ready=findButton(a.window.decorView,"Retirer du parcours")?.isEnabled==true}
+                if(!ready)Thread.sleep(100)
+            }
+            assertTrue("Saved selections must be ready",ready)
+            scenario.onActivity{a->findButton(a.window.decorView,"Retirer du parcours")!!.performClick()}
+            screenshot(scenario,"retirer-mode")
+            fun tap(vararg y:Float){scenario.onActivity{a->
+                val canvas=findCanvas(a.window.decorView)!!
+                val bitmap=canvas.image!!
+                val matrix=PageCanvas::class.java.getDeclaredField("matrix").apply{isAccessible=true}.get(canvas) as Matrix
+                val now=android.os.SystemClock.uptimeMillis()
+                for((n,normalizedY) in y.withIndex()){
+                    val point=floatArrayOf(bitmap.width*.5f,bitmap.height*normalizedY);matrix.mapPoints(point)
+                    val t=now+n*40
+                    for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)){
+                        val e=MotionEvent.obtain(t,t,action,point[0],point[1],0);canvas.dispatchTouchEvent(e);e.recycle()
+                    }
+                }
+            }}
+            tap(.12f,.32f,.32f)
+            scenario.onActivity{a->
+                val root=a.window.decorView;val canvas=findCanvas(root)!!
+                assertTrue(canvas.removeSelectionMode);assertEquals(listOf(3),canvas.selection);assertEquals(zones,canvas.zones)
+                assertEquals(listOf(3),SessionStore(c).get(0)!!.order)
+            }
+            screenshot(scenario,"retirer-apres-deux-appuis")
+            scenario.onActivity{a->
+                val root=a.window.decorView;val canvas=findCanvas(root)!!
+                assertTrue(findButton(root,"Annuler les retraits")!!.performClick());assertEquals(chosen,canvas.selection)
+                assertTrue(findButton(root,"Terminer")!!.performClick());assertFalse(canvas.removeSelectionMode)
+                assertEquals(chosen,SessionStore(c).get(0)!!.order)
+            }
+            scenario.onActivity{a->findButton(a.window.decorView,"Retirer du parcours")!!.performClick()}
+            screenshot(scenario,"retirer-avant-navigation")
+            scenario.onActivity{a->a.sliderPage(1);assertFalse(findCanvas(a.window.decorView)!!.removeSelectionMode)}
+        }
+    }
     @Test fun twoFingerHoldRemovesCrossedBlocksOnly(){
         val i=InstrumentationRegistry.getInstrumentation();val c=i.targetContext;File(c.filesDir,"current.pdf").delete();SessionStore(c).clear()
         ActivityScenario.launch<MainActivity>(Intent(c,MainActivity::class.java)).use{scenario->
