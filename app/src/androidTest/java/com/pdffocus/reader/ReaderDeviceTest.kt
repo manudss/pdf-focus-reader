@@ -117,6 +117,53 @@ class ReaderDeviceTest {
             scenario.recreate();ready();scenario.onActivity{a->assertEquals(PageMode.MANGA,f(a,"pageMode").get(a));findButton(a.window.decorView,"Manuel")!!.performClick();val keep=f(a,"order").get(a);assertEquals(PageMode.MANUAL,f(a,"pageMode").get(a));assertEquals(keep,f(a,"order").get(a))}
         }
     }
+    @Test fun comicReaderCropsPaperOnlyAndLeavesPreparedFramesUntouched(){
+        val i=InstrumentationRegistry.getInstrumentation();val c=i.targetContext
+        File(c.filesDir,"current.pdf").delete();SessionStore(c).clear()
+        val b=Bitmap.createBitmap(850,1100,Bitmap.Config.ARGB_8888).apply{eraseColor(Color.rgb(250,245,231))}
+        val cv=Canvas(b);val ink=Paint(Paint.ANTI_ALIAS_FLAG)
+        fun rect(l:Float,t:Float,r:Float,bottom:Float,color:Int){ink.color=color;cv.drawRect(l,t,r,bottom,ink)}
+        rect(151f,204f,716f,742f,Color.BLACK);rect(157f,210f,710f,736f,Color.rgb(197,222,238))
+        rect(157f,556f,710f,736f,Color.rgb(95,149,124))
+        ink.color=Color.rgb(249,217,107);cv.drawCircle(601f,321f,45f,ink)
+        ink.color=Color.rgb(56,95,111);cv.drawCircle(465f,475f,57f,ink);rect(418f,511f,512f,645f,ink.color)
+        ink.color=Color.BLACK;cv.drawOval(191f,163f,424f,340f,ink);ink.color=Color.WHITE;cv.drawOval(196f,168f,419f,335f,ink)
+        ink.color=Color.BLACK;ink.textSize=24f;cv.drawText("On voit la rivière !",211f,257f,ink)
+        rect(119f,480f,122f,528f,Color.rgb(166,154,137)) // any neighbouring ink in this frame must survive
+        val source=Zone(71,Box(.02f,.03f,.98f,.88f),Kind.IMAGE,manual=true,panel=true)
+        ActivityScenario.launch<MainActivity>(Intent(c,MainActivity::class.java)).use{scenario->
+            fun field(a:MainActivity,name:String)=MainActivity::class.java.getDeclaredField(name).apply{isAccessible=true}
+            scenario.onActivity{a->
+                for((key,value) in mapOf("preview" to b,"count" to 1,"pageReady" to true,"zones" to listOf(source),"order" to listOf(71),"pageMode" to PageMode.COMIC))field(a,key).set(a,value)
+                findCanvas(a.window.decorView)!!.image=b
+                MainActivity::class.java.getDeclaredMethod("sync",Boolean::class.javaPrimitiveType).apply{isAccessible=true}.invoke(a,false)
+                findButton(a.window.decorView,"Lire (")!!.performClick()
+                val crop=(field(a,"comicReadingCrops").get(a)as Map<*,*>)[71] as Box
+                assertTrue("Reading copy removes ample paper",crop.area<source.box.area*.65f)
+                assertTrue("Speech balloon could protrude above frame",crop.top<=163f/b.height)
+                assertTrue("Ink from a neighbouring frame cannot be dropped as paper",crop.left<=119f/b.width)
+                assertEquals(listOf(source),findCanvas(a.window.decorView)!!.zones)
+                val reader=findReader(a.window.decorView)!!
+                reader.onRequest={tile,revision->
+                    val src=Rect((tile.source.left*b.width).toInt(),(tile.source.top*b.height).toInt(),(tile.source.right*b.width).toInt(),(tile.source.bottom*b.height).toInt())
+                    val piece=Bitmap.createBitmap(src.width().coerceAtLeast(1),src.height().coerceAtLeast(1),Bitmap.Config.ARGB_8888)
+                    Canvas(piece).drawBitmap(b,src,Rect(0,0,piece.width,piece.height),null);reader.accept(tile,revision,piece)
+                }
+                reader.setDocument(listOf(source),b.width,b.height,0,mapOf(71 to Color.rgb(250,245,231)),1)
+            }
+            screenshot(scenario,"bd-marges-avant-priming");screenshot(scenario,"bd-marges-avant")
+            scenario.onActivity{a->
+                val crop=(field(a,"comicReadingCrops").get(a)as Map<*,*>)[71] as Box
+                findReader(a.window.decorView)!!.setDocument(listOf(source.copy(box=crop)),b.width,b.height,0,mapOf(71 to Color.rgb(250,245,231)),1)
+            }
+            screenshot(scenario,"bd-marges-apres-priming");screenshot(scenario,"bd-marges-apres")
+            scenario.onActivity{a->
+                findButton(a.window.decorView,"Vue page")!!.performClick()
+                assertEquals(listOf(source),findCanvas(a.window.decorView)!!.zones)
+            }
+        }
+        if(!b.isRecycled)b.recycle()
+    }
     @Test fun preparationModesDriveDetectionCoverageDirectionAndManualProtection(){
         val i=InstrumentationRegistry.getInstrumentation();val c=i.targetContext
         val source=File(c.cacheDir,"mode-source.pdf");c.assets.open("examples/decouverte.pdf").use{a->source.outputStream().use{a.copyTo(it)}}
