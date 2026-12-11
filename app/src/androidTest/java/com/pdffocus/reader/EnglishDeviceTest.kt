@@ -33,7 +33,7 @@ class EnglishDeviceTest {
                 shot(root, "en-welcome")
                 find(root, "Try a sample PDF")!!.performClick()
             }
-            eventually {
+            eventually("sample PDF opens") {
                 var ready = false
                 scenario.onActivity { activity -> ready = field<Boolean>(activity, "pageReady") }
                 ready
@@ -43,36 +43,40 @@ class EnglishDeviceTest {
                 assertEquals(9, field<Int>(activity,"count"))
                 activity.sliderPage(2)
             }
-            eventually {
+            eventually("page 3 detects blocks") {
                 var ready = false
                 scenario.onActivity { activity ->
                     ready = field<Boolean>(activity, "pageReady") && field<List<Int>>(activity,"order").isNotEmpty()
                 }
                 ready
             }
+            // Give the relaid-out controls and the selection-number animation a frame.
+            Thread.sleep(800)
             scenario.onActivity { activity ->
                 val root = activity.window.decorView
                 assertEquals("Page 3 of 9", activity.getString(R.string.page_of, 3, 9))
                 assertNotNull(find(root, "Pages 3/9"))
+                val read = find(root, "Read (")!!
+                assertTrue("Read is enabled with detected blocks", read.isEnabled)
+                assertTrue("Read has been laid out", read.isLaidOut)
                 shot(root, "en-sample")
-                find(root, "Read (")!!.performClick()
+                assertTrue("Read dispatches its click", read.performClick())
+                assertTrue("Reader mode opens from the localized button", field<Boolean>(activity,"reading"))
+                assertNotNull("English reading controls are present", find(root, "Page view"))
             }
-            eventually {
-                var open = false
-                scenario.onActivity { activity ->
-                    val reader = field<ContinuousReaderView>(activity, "reader")
-                    open = reader.isShown && field<Boolean>(activity,"reading")
-                }
-                open
+            Thread.sleep(850)
+            scenario.onActivity { activity ->
+                assertEquals(View.VISIBLE, field<ContinuousReaderView>(activity,"reader").visibility)
+                shot(activity.window.decorView, "en-reading")
             }
-            scenario.onActivity { activity -> shot(activity.window.decorView, "en-reading") }
         }
         ActivityScenario.launch<TutorialActivity>(Intent(context, TutorialActivity::class.java)).use { scenario ->
-            eventually {
+            eventually("English tutorial detects its exercise") {
                 var ready = false
                 scenario.onActivity { activity -> ready = field<Int>(activity, "step") == 0 }
                 ready
             }
+            Thread.sleep(350)
             scenario.onActivity { activity ->
                 assertEquals("Choose your blocks", field<TextView>(activity, "hintTitle").text)
                 assertTrue("English exercise must detect blocks", field<List<Zone>>(activity, "zones").size >= 2)
@@ -80,7 +84,7 @@ class EnglishDeviceTest {
             }
             for (heading in listOf("Remove with two fingers", "Zoom while reading", "Turn the page")) {
                 scenario.onActivity { field<TextView>(it,"pass").performClick() }
-                eventually {
+                eventually("tutorial shows $heading") {
                     var shown = false
                     scenario.onActivity { shown = field<TextView>(it,"hintTitle").text == heading }
                     shown
@@ -90,13 +94,13 @@ class EnglishDeviceTest {
         }
     }
 
-    private fun eventually(check: () -> Boolean) {
+    private fun eventually(message: String, check: () -> Boolean) {
         val end = System.currentTimeMillis() + 90_000
         while (System.currentTimeMillis() < end) {
             if (check()) return
             Thread.sleep(125)
         }
-        fail("The expected reader state did not appear")
+        fail(message)
     }
 
     @Suppress("UNCHECKED_CAST")
