@@ -958,8 +958,46 @@ class ReaderDeviceTest {
                 assertNotNull("Page slider must be visible on a multi-page document",seek)
                 assertTrue(seek!!.isShown);assertEquals(2,seek!!.max)
             }
-            scenario.onActivity{a->a.sliderPage(1)}
+            var saved=emptyList<Int>()
+            scenario.onActivity{a->
+                val root=a.window.decorView;val canvas=findCanvas(root)!!
+                canvas.onZoneTap!!.invoke(canvas.zones.first());saved=canvas.selection
+            }
+            screenshot(scenario,"page-seule-avec-blocs")
+            scenario.onActivity{a->
+                val root=a.window.decorView;val canvas=findCanvas(root)!!;val zones=canvas.zones
+                val withBlocks=Bitmap.createBitmap(canvas.width,canvas.height,Bitmap.Config.ARGB_8888)
+                val original=Bitmap.createBitmap(canvas.width,canvas.height,Bitmap.Config.ARGB_8888)
+                val hidden=Bitmap.createBitmap(canvas.width,canvas.height,Bitmap.Config.ARGB_8888)
+                canvas.draw(Canvas(withBlocks))
+                assertTrue(findButton(root,"Page seule")!!.performClick());assertFalse(canvas.showOverlays)
+                canvas.draw(Canvas(hidden))
+                val blankCopy=PageCanvas(a).apply{image=canvas.image;layout(0,0,canvas.width,canvas.height)}
+                blankCopy.draw(Canvas(original))
+                assertTrue("Without overlays the canvas must equal the original pixel for pixel",hidden.sameAs(original))
+                assertFalse("The visible block marks must actually change pixels",hidden.sameAs(withBlocks))
+                assertNull(findButton(root,"Ajouter"));assertTrue(findButton(root,"Lire (")!!.isEnabled)
+                assertEquals(saved,canvas.selection);assertEquals(zones,canvas.zones)
+                listOf(withBlocks,original,hidden).forEach{it.recycle()}
+                val now=android.os.SystemClock.uptimeMillis()
+                for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)){
+                    val e=MotionEvent.obtain(now,now,action,canvas.width*.5f,canvas.height*.5f,0)
+                    canvas.dispatchTouchEvent(e);e.recycle()
+                }
+            }
+            Thread.sleep(ViewConfiguration.getDoubleTapTimeout().toLong()+80)
+            screenshot(scenario,"page-seule-sans-blocs")
+            scenario.onActivity{a->
+                val root=a.window.decorView;val canvas=findCanvas(root)!!
+                assertEquals("Tapping the original must not change selection",saved,canvas.selection)
+                assertTrue(findButton(root,"Afficher les blocs")!!.performClick());assertTrue(canvas.showOverlays)
+                assertEquals(saved,canvas.selection)
+                canvas.zoomBy(1.5f);findButton(root,"Page seule")!!.performClick()
+                assertTrue("Toggle keeps the zoom level",canvas.isZoomed())
+                a.sliderPage(1)
+            }
             awaitPage(scenario,"Pages 2/3")
+            scenario.onActivity{a->assertFalse("Preview stays active while browsing",findCanvas(a.window.decorView)!!.showOverlays)}
             screenshot(scenario,"nav-slider-page-2")
         }
     }
