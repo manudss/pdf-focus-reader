@@ -47,8 +47,9 @@ internal object JournalTextBlocks {
                 val score=when{
                     coverage>.94f -> -1f
                     // A meaningful shared vertical strip: merge fragments or fix the seam below.
-                    !blankImageBarrier && sameColumn && union.width<=columnWidth && gy in -.038f..0.014f &&
-                        (tiny(x)||tiny(y)||((x.height<.052f||y.height<.052f)&&comparableWidth)) -> max(0f,gy)+.02f
+                    !blankImageBarrier && sameColumn && union.width<=columnWidth &&
+                        (gy in -.038f..0.014f && (tiny(x)||tiny(y)) ||
+                            gy in -.038f..0.024f && comparableWidth && (x.height<.052f||y.height<.052f)) -> max(0f,gy)+.02f
                     // Same-line fragments: do not cross a newspaper gutter or bridge into a second column.
                     (tiny(x)||tiny(y)) && x.height<.036f && y.height<.036f &&
                         h>=.70f*min(x.height,y.height) && gx in -.025f..0.009f && union.width<=columnWidth &&
