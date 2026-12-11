@@ -80,6 +80,81 @@ jobs:
             app/build/device-screenshots/
           retention-days: 14
 
+  sign-combined-test:
+    needs: [build, device-tests]
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'release/next-reader-test' && github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the separate Test app for release and emulator smoke test
+        run: ./gradlew --no-daemon assembleDebug -PreleaseVersion=0.10.18-test -PreleaseCode=19
+      - name: Sign both Test APKs with the pinned Test identity
+        env:
+          PDF_FOCUS_TEST_SIGNING_BUNDLE: ${{ secrets.PDF_FOCUS_TEST_SIGNING_BUNDLE }}
+        run: python3 scripts/sign-test-apk.py --include-x86
+      - name: Enable KVM for signed-app smoke test
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install and launch the signed Test app alongside stable
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash scripts/smoke-combined-test.sh
+      - uses: actions/upload-artifact@v5
+        with:
+          name: pdf-focus-combined-test-signed
+          path: |
+            signed-test/pdf-focus-test-0.10.18-arm64.apk
+            signed-test/SHA256SUMS.txt
+            combined-test-smoke/
+          retention-days: 14
+
+  publish-combined-test:
+    needs: [sign-combined-test, device-tests]
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'release/next-reader-test' && github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: pdf-focus-combined-test-signed
+          path: signed
+      - uses: actions/download-artifact@v5
+        with:
+          name: android-device-test-results
+          path: evidence
+      - name: Publish only the signed Test APK as a GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          APK=signed/signed-test/pdf-focus-test-0.10.18-arm64.apk
+          SUMS=signed/signed-test/SHA256SUMS.txt
+          test "$(sha256sum "$APK" | cut -d' ' -f1)" = "$(head -1 "$SUMS" | cut -d' ' -f1)"
+          (cd evidence && zip -qr ../emulator-evidence.zip device-tests.txt app/build/device-screenshots)
+          zip -qr emulator-evidence.zip signed/combined-test-smoke
+          if gh release view v0.10.18-test --repo "$GITHUB_REPOSITORY" --json isPrerelease >/tmp/pdf-existing-release.json 2>/tmp/pdf-existing-release.error; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.10.18-test" --jq .object.sha)" = "$HEAD_SHA"
+            jq -e '.isPrerelease == true' /tmp/pdf-existing-release.json
+          else
+            grep -qi 'release not found' /tmp/pdf-existing-release.error
+            gh release create v0.10.18-test "$APK" "$SUMS" emulator-evidence.zip --repo "$GITHUB_REPOSITORY" --target "$HEAD_SHA" --prerelease --title "PDF Focus Test 0.10.18" --notes "Préversion séparée de PDF Focus Reader : page seule, retrait de blocs au toucher, détection Journal améliorée, marges BD réduites et zoom des bulles. Build testé sur émulateur. Commit : $HEAD_SHA."
+          fi
+          gh release view v0.10.18-test --repo "$GITHUB_REPOSITORY" --json url,isPrerelease,assets
+
   sign-test:
     needs: [build, device-tests]
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'test/morning-improvements' || github.event.pull_request.head.ref == 'feat/guided-reader' || github.event.pull_request.head.ref == 'fix/reading-wide-title-columns' || github.event.pull_request.head.ref == 'feat/page-navigation' || github.event.pull_request.head.ref == 'feat/auto-select' || github.event.pull_request.head.ref == 'fix/reading-pinch-zoom' || github.event.pull_request.head.ref == 'feat/comic-reading-mode' || github.event.pull_request.head.ref == 'test/comic-continuous-detail' || github.event.pull_request.head.ref == 'test/comic-reading-gutters' || github.event.pull_request.head.ref == 'feat/seam-panel-detection')
