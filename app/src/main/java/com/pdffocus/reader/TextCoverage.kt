@@ -27,6 +27,40 @@ object TextCoverage {
         return out.map{z->z.copy(lineBottoms=lines.filter{z.box.intersect(it)>.8f*it.area}.map{it.bottom}.sorted())}
     }
 
+    /** The cut spans both text frames, including their non-overlapping side strips. */
+    internal fun paperSeam(bitmap:Bitmap,a:Box,b:Box,low:Float,high:Float,lines:List<JournalTextBlocks.Line>):Float?{
+        val w=bitmap.width;val h=bitmap.height
+        if(h<2)return null
+        val x0=floor(min(a.left,b.left)*w).toInt().coerceIn(0,w-1)
+        val x1=ceil(max(a.right,b.right)*w).toInt().coerceIn(x0+1,w)
+        val row=IntArray(x1-x0);val middle=((low+high)*h/2).roundToInt()
+        val start=ceil(low*h).toInt().coerceIn(1,h-1);val end=floor(high*h).toInt().coerceIn(1,h-1)
+        fun blank(y:Int):Boolean{
+            bitmap.getPixels(row,0,row.size,x0,y,row.size,1)
+            return row.none{p->minOf((p shr 16) and 255,(p shr 8) and 255,p and 255)<215}
+        }
+        for(y in (start..end).sortedBy{abs(it-middle)}){
+            val seam=y.toFloat()/h
+            if(lines.any{it.box.top<seam&&it.box.bottom>seam&&it.box.left<max(a.right,b.right)&&it.box.right>min(a.left,b.left)})continue
+            if(!blank(y-1)||!blank(y))continue
+            fun keepsSideInk(from:Box,into:Box,first:Int,last:Int):Boolean{
+                if(first>last)return true
+                for(rowY in first..last){
+                    bitmap.getPixels(row,0,row.size,x0,rowY,row.size,1)
+                    for((i,p) in row.withIndex()){
+                        val x=(x0+i+.5f)/w
+                        if(x>=from.left&&x<from.right&&(x<into.left||x>=into.right) &&
+                            minOf((p shr 16) and 255,(p shr 8) and 255,p and 255)<215)return false
+                    }
+                }
+                return true
+            }
+            if(keepsSideInk(b,a,ceil(b.top*h).toInt().coerceAtLeast(0),y-1) &&
+                keepsSideInk(a,b,y,(ceil(a.bottom*h).toInt()-1).coerceAtMost(h-1)))return seam
+        }
+        return null
+    }
+
     /** A detected/manual edge can cross a descender or miss a final row. Extend to nearby white rows. */
     fun safeTextBox(bitmap:Bitmap,box:Box):Box{
         val w=bitmap.width;val h=bitmap.height

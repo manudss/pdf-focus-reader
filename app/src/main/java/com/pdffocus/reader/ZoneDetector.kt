@@ -15,7 +15,8 @@ class ZoneDetector(private val context:Context) {
     fun cancel(){stopped=true;stopWorker.execute{synchronized(lifecycle){active?.stop()}}}
     companion object { private val stopWorker=java.util.concurrent.Executors.newSingleThreadExecutor() }
     fun detect(bitmap:Bitmap,obsolete:()->Boolean):List<Zone> = detect(bitmap,PageMode.AUTO,obsolete)
-    fun detect(bitmap:Bitmap,mode:PageMode,obsolete:()->Boolean):List<Zone> {
+    fun detect(bitmap:Bitmap,mode:PageMode,obsolete:()->Boolean):List<Zone> = detect(bitmap,mode,true,obsolete)
+    internal fun detect(bitmap:Bitmap,mode:PageMode,refineJournal:Boolean,obsolete:()->Boolean):List<Zone> {
         val cancelled={stopped||obsolete()}
         val scale=min(1f,900f/bitmap.width)
         val panelRaster=if(scale<1f)Bitmap.createScaledBitmap(bitmap,(bitmap.width*scale).roundToInt(),(bitmap.height*scale).roundToInt(),true)else bitmap
@@ -63,16 +64,19 @@ class ZoneDetector(private val context:Context) {
                 }while(it.next(TessBaseAPI.PageIteratorLevel.RIL_PARA)&&!cancelled())
             }finally{it.delete()}
             if(cancelled())return emptyList()
-            val lines=mutableListOf<Pair<Box,Float>>()
+            val lines=mutableListOf<JournalTextBlocks.Line>()
             val lineIterator=api.resultIterator
             if(lineIterator!=null)try{
                 lineIterator.begin()
-                do{val r=lineIterator.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE);val value=lineIterator.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE).orEmpty();if(r.height()>0&&value.any{it.isLetterOrDigit()})lines+=Box(r.left/w,r.top/h,r.right/w,r.bottom/h) to r.bottom/h}while(lineIterator.next(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)&&!cancelled())
+                do{val r=lineIterator.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE);val value=lineIterator.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE).orEmpty();if(r.height()>0&&value.any{it.isLetterOrDigit()})lines+=JournalTextBlocks.Line(Box(r.left/w,r.top/h,r.right/w,r.bottom/h),value)}while(lineIterator.next(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)&&!cancelled())
             }finally{lineIterator.delete()}
-            val withLines=TextCoverage.includeLines(text,lines.map{it.first}).map{it.copy(box=TextCoverage.safeTextBox(bitmap,it.box))}
+            val withLines=TextCoverage.includeLines(text,lines.map{it.box}).map{it.copy(box=TextCoverage.safeTextBox(bitmap,it.box))}
             val pictures=pictureCandidates(bitmap,text.map{it.box},cancelled)
-            return ((if(mode==PageMode.BOOK)withLines else TextGrouping.merge(withLines))+(if(mode==PageMode.BOOK)emptyList()else pictures).mapIndexed{i,b->Zone((withLines.maxOfOrNull{it.id}?:0)+i+1,b,Kind.IMAGE)})
-                .sortedWith(compareBy<Zone>{(it.box.top*35).toInt()}.thenBy{it.box.left}).mapIndexed{i,z->z.copy(id=i+1)}
+            val grouped=if(mode==PageMode.BOOK)withLines else TextGrouping.merge(withLines)
+            val all=grouped+(if(mode==PageMode.BOOK)emptyList()else pictures).mapIndexed{i,b->Zone((withLines.maxOfOrNull{it.id}?:0)+i+1,b,Kind.IMAGE)}
+            val refined=if(refineJournal&&(mode==PageMode.JOURNAL||mode==PageMode.AUTO))
+                JournalTextBlocks.refine(all,lines){a,b,low,high->TextCoverage.paperSeam(bitmap,a,b,low,high,lines)} else all
+            return refined.sortedWith(compareBy<Zone>{(it.box.top*35).toInt()}.thenBy{it.box.left}).mapIndexed{i,z->z.copy(id=i+1)}
         }finally{synchronized(lifecycle){active=null;api.recycle()}}
     }
     fun recognizeChunks(chunks:List<OcrChunk>,bitmap:Bitmap,best:Boolean,obsolete:()->Boolean,publish:(OcrChunk,List<OcrWord>)->Unit)=recognizeChunks(chunks,bitmap,best,obsolete,publish,null)
