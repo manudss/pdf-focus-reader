@@ -117,6 +117,38 @@ class ReaderDeviceTest {
             scenario.recreate();ready();scenario.onActivity{a->assertEquals(PageMode.MANGA,f(a,"pageMode").get(a));findButton(a.window.decorView,"Manuel")!!.performClick();val keep=f(a,"order").get(a);assertEquals(PageMode.MANUAL,f(a,"pageMode").get(a));assertEquals(keep,f(a,"order").get(a))}
         }
     }
+    @Test fun journalDetectionKeepsBodyAndDropsMarginalClutterOnFictionalNewspaper(){
+        val i=InstrumentationRegistry.getInstrumentation();val c=i.targetContext
+        val b=Bitmap.createBitmap(940,1280,Bitmap.Config.ARGB_8888).apply{eraseColor(Color.WHITE)}
+        val paper=Canvas(b);val ink=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.BLACK;typeface=Typeface.SERIF}
+        fun line(text:String,x:Float,y:Float,size:Float){ink.textSize=size;paper.drawText(text,x,y,ink)}
+        line("12",37f,43f,23f);line("Bulletin municipal",688f,43f,21f)
+        line("Un marché au bord du canal",43f,155f,51f)
+        line("Les habitants préparent une fête",43f,215f,44f)
+        for((n,x) in listOf(45f,352f,659f).withIndex()){
+            line(listOf("Les étals du matin","Une place animée","Les jardins ouverts")[n],x,322f,23f)
+            for(row in 0..20)line(listOf("Les voisins sortent au soleil.","La petite place s’anime.","Le jardin ouvre ses portes.")[n],x,369f+row*26f,19f)
+        }
+        val fill=Paint(Paint.ANTI_ALIAS_FLAG)
+        for(n in 0..30){fill.color=Color.rgb(70+n*3,125+n*2,160+n*2);paper.drawRect(46f+n*14,960f,62f+n*14,1120f,fill)}
+        line("Un carnet de quartier",672f,1249f,19f);line("12",38f,1249f,21f)
+        val old=TextCoverage.bridgeColumnGaps(ZoneDetector(c).detect(b,PageMode.JOURNAL,false){false})
+        val updated=ZoneDetector(c).detect(b,PageMode.JOURNAL){false}
+        assertTrue("The baseline must have proposed margin clutter",old.any{it.kind==Kind.TEXT&&it.box.top>.938f})
+        assertFalse("Short page footers should be out of the proposed blocks",updated.any{it.kind==Kind.TEXT&&it.box.top>.938f})
+        for(x in listOf(.17f,.49f,.82f))assertTrue("Article column must be covered",updated.any{it.kind==Kind.TEXT&&it.box.contains(x,.49f)})
+        assertTrue("Main headline remains selectable",updated.any{it.kind==Kind.TEXT&&it.box.contains(.28f,.107f)})
+        assertEquals(old.filter{it.kind==Kind.IMAGE}.map{it.box},updated.filter{it.kind==Kind.IMAGE}.map{it.box})
+        i.runOnMainSync{
+            for((label,zones) in listOf("avant" to old,"apres" to updated)){
+                val view=PageCanvas(c).apply{image=b;this.zones=zones;selection=PageReadingOrder.propose(zones,PageMode.JOURNAL);layout(0,0,900,1225)}
+                val shot=Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888);view.draw(Canvas(shot))
+                File(File(c.getExternalFilesDir(null),"screenshots").apply{mkdirs()},"journal-detection-$label.png").outputStream().use{shot.compress(Bitmap.CompressFormat.PNG,100,it)}
+                shot.recycle()
+            }
+        }
+        b.recycle()
+    }
     @Test fun preparationModesDriveDetectionCoverageDirectionAndManualProtection(){
         val i=InstrumentationRegistry.getInstrumentation();val c=i.targetContext
         val source=File(c.cacheDir,"mode-source.pdf");c.assets.open("examples/decouverte.pdf").use{a->source.outputStream().use{a.copyTo(it)}}

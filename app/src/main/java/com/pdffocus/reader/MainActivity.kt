@@ -271,7 +271,7 @@ class MainActivity:Activity() {
         actions.addView(button("Annuler"){dialog.dismiss()},LinearLayout.LayoutParams(0,dp(48),1f));actions.addView(apply,LinearLayout.LayoutParams(0,dp(48),1f));panel.addView(actions)
         dialog.setContentView(panel);dialog.setOnDismissListener{cancelled.set(true);if(modePreviewDialog===dialog)modePreviewDialog=null;sample.image=null};dialog.show();dialog.window?.apply{setBackgroundDrawableResource(android.R.color.transparent);setLayout(-1,(resources.displayMetrics.heightPixels*.9f).toInt())}
         val copy=bitmap.copy(Bitmap.Config.ARGB_8888,false)
-        detectionWorker.execute{try{val engine=ZoneDetector(applicationContext);val found=engine.detect(copy,mode){cancelled.get()||token!=generation};val next=if(mode==PageMode.BOOK)found else TextCoverage.bridgeColumnGaps(found);val ids=if(mode!=PageMode.AUTO||autoSelect)PageReadingOrder.propose(next,mode)else emptyList();words=engine.words
+        detectionWorker.execute{try{val engine=ZoneDetector(applicationContext);val found=engine.detect(copy,mode){cancelled.get()||token!=generation};val next=if(mode==PageMode.MANUAL)TextCoverage.bridgeColumnGaps(found) else found;val ids=if(mode!=PageMode.AUTO||autoSelect)PageReadingOrder.propose(next,mode)else emptyList();words=engine.words
             main.post{if(!cancelled.get()&&token==generation&&!isDestroyed){proposed=next;proposedOrder=ids;sample.zones=next;sample.selection=ids;hint.text=when(mode){PageMode.COMIC,PageMode.MANGA->"Toute la page est couverte. Vérifiez les coupes, surtout sans cadres nets. Appliquer remplacera les blocs et le parcours de cette page.";PageMode.BOOK->"Paragraphes proposés dans l'ordre. Appliquer remplacera les blocs et le parcours de cette page.";else->"${next.size} blocs proposés. Appliquer remplacera les blocs et le parcours de cette page."};apply.isEnabled=next.isNotEmpty()}}
         }catch(_:Exception){main.post{if(!cancelled.get())hint.text="Préparation indisponible. Vos blocs et votre ordre sont inchangés."}}finally{copy.recycle()}}
     }
@@ -484,7 +484,7 @@ class MainActivity:Activity() {
                     if(token!=generation||isDestroyed){image.recycle();return@post}
                     val old=preview;preview=image;canvas.image=image;old?.recycle();readingBitmap?.recycle();readingBitmap=null
                     info.text="Page ${index+1} sur $count";title.text=documentTitle
-                    if(savedSession!=null){if(pageMode==requestedMode)pageMode=savedSession.mode;zones=if(savedSession.mode==PageMode.BOOK)savedSession.zones else TextCoverage.bridgeColumnGaps(savedSession.zones);order=savedSession.order.filter{id->zones.any{it.id==id}};frameIndex=savedSession.frame;scrollPosition=savedSession.scroll;pageReady=true;busy=false;sync()}
+                    if(savedSession!=null){if(pageMode==requestedMode)pageMode=savedSession.mode;zones=savedSession.zones;order=savedSession.order.filter{id->zones.any{it.id==id}};frameIndex=savedSession.frame;scrollPosition=savedSession.scroll;pageReady=true;busy=false;sync()}
                     else{
                         busy=true;detecting=true;status.text="Détection locale en cours. Vous pouvez changer de page.";updateControls()
                         val ocrImage=image.copy(Bitmap.Config.ARGB_8888,false)
@@ -494,7 +494,7 @@ class MainActivity:Activity() {
                                 val engine=ZoneDetector(applicationContext)
                                 synchronized(this@MainActivity){if(token!=generation)return@detection;detector=engine}
                                 val result=engine.detect(ocrImage,requestedMode){token!=generation}
-                                main.post{if(token==generation&&!isDestroyed){detector=null;detecting=false;recognizedWords=engine.words;zones=if(requestedMode==PageMode.BOOK)result else TextCoverage.bridgeColumnGaps(result);order=if((requestedMode!=PageMode.AUTO||autoSelect)&&requestedMode!=PageMode.MANUAL&&pageMode!=PageMode.MANUAL)PageReadingOrder.propose(zones,requestedMode)else emptyList();autoProposed=order.isNotEmpty();frameIndex=0;pageReady=true;busy=false;sync();if(autoProposed)canvas.animateSelectionOrder();if(zones.isEmpty())status.text="Aucun bloc trouvé. Utilisez + Bloc pour tracer une zone."}}
+                                main.post{if(token==generation&&!isDestroyed){detector=null;detecting=false;recognizedWords=engine.words;zones=if(requestedMode==PageMode.MANUAL)TextCoverage.bridgeColumnGaps(result) else result;order=if((requestedMode!=PageMode.AUTO||autoSelect)&&requestedMode!=PageMode.MANUAL&&pageMode!=PageMode.MANUAL)PageReadingOrder.propose(zones,requestedMode)else emptyList();autoProposed=order.isNotEmpty();frameIndex=0;pageReady=true;busy=false;sync();if(autoProposed)canvas.animateSelectionOrder();if(zones.isEmpty())status.text="Aucun bloc trouvé. Utilisez + Bloc pour tracer une zone."}}
                             }catch(_:Exception){main.post{if(token==generation&&!isDestroyed){detector=null;detecting=false;busy=false;pageReady=true;sync(false);status.text="Analyse indisponible. Tracez vos blocs avec + Bloc."}}}
                             finally{ocrImage.recycle()}
                         }
@@ -504,11 +504,19 @@ class MainActivity:Activity() {
         }
     }
     private val saveProgress=Runnable{if(reading&&pageReady)saveSession()}
+    private fun readingZones(bitmap:Bitmap):List<Zone>{
+        val grown=ReadingLayout.ordered(zones,order).map{z->if(z.kind==Kind.TEXT&&!z.manual)z.copy(box=TextCoverage.safeTextBox(bitmap,z.box))else z}
+        val vertical=if(pageMode==PageMode.JOURNAL||pageMode==PageMode.AUTO){
+            val lines=recognizedWords.orEmpty().map{it.line}.distinct().map{JournalTextBlocks.Line(it,"")}
+            JournalTextBlocks.alignVertical(grown,lines){a,b,lo,hi->TextCoverage.paperSeam(bitmap,a,b,lo,hi,lines)}
+        }else grown
+        return BlockSeams.align(bitmap,vertical)
+    }
     private fun startReader(){
         if(order.isEmpty()||busy)return
         val p=preview?:return;readingSettings=false;currentOrdinal=frameIndex;reading=true;canvas.visibility=View.GONE;reader.visibility=View.VISIBLE
         reader.endTitle="Fin de la page ${page+1}";reader.hasNextPage=page<count-1
-        val chosen=BlockSeams.align(p,ReadingLayout.ordered(zones,order).map{z->if(z.kind==Kind.TEXT&&!z.manual)z.copy(box=TextCoverage.safeTextBox(p,z.box))else z})
+        val chosen=readingZones(p)
         reader.setDocument(chosen.map{ReadingWhitespace.trim(p,it)},p.width,p.height,scrollPosition,chosen.associate{it.id to readingColor(it.box)},when{pageMode==PageMode.MANGA->-1;pageMode==PageMode.COMIC||pageMode==PageMode.AUTO&&chosen.any{it.panel}->1;else->0});if(ocrReading)prepareOcr();updateControls()
     }
     private fun selectMode(mode:Int){
@@ -555,7 +563,7 @@ class MainActivity:Activity() {
     private fun prepareOcr(force:Boolean=false){
         val p=preview?:return
         if(force&&ocrLoading){ocrRun++;detector?.cancel();ocrLoading=false}
-        val chosen=BlockSeams.align(p,ReadingLayout.ordered(zones,order).map{if(it.kind==Kind.TEXT&&!it.manual)it.copy(box=TextCoverage.safeTextBox(p,it.box))else it})
+        val chosen=readingZones(p)
         val newPlan=OcrChunks.plan(chosen,recognizedWords.orEmpty()){OcrRasterLines.chunks(p,it)}
         if(chunkPlan!=newPlan){ocrRun++;detector?.cancel();ocrLoading=false;chunkPlan=newPlan;rawChunks.clear();improvedChunks.clear();secondChunks.clear();for(c in chunkPlan)if(c.words.isNotEmpty())rawChunks[c.key]=c.words}
         ocrNotice="";displayOcr(force);updateControls()

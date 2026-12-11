@@ -23,6 +23,7 @@ PDF Focus est une application Android native qui découpe chaque page en blocs (
 - **Correction d'un bloc** (double tap) : ajuster le cadre ou ses huit poignées, redessiner le cadre, séparer en deux (gauche/droite ou haut/bas), proposer l'article autour du bloc, fusionner avec d'autres blocs, déplacer un bloc à une autre position du parcours (le parcours passe en violet, un toucher le place où vous voulez), supprimer.
 - **Retirer du parcours** : touchez successivement les blocs numérotés à retirer, sans supprimer leurs cadres. **Annuler les retraits** rétablit l’ordre initial ; **Terminer** revient à la sélection.
 - **Ordre du parcours** : annuler le dernier choix, effacer, recentrer, regrouper automatiquement.
+- **Blocs Journal / Auto** : ignore les petits folios et libellés de marge, regroupe les fragments proches sans traverser les colonnes, et corrige les recouvrements verticaux du texte quand une coupe préserve les lignes. Les pages déjà préparées restent telles quelles ; utilisez « Réessayer la détection » pour appliquer la nouvelle analyse à l’une d’elles.
 - **Cadrage manuel** : tracez un rectangle pour ajouter un bloc que la détection aurait manqué ; l'ajustement est proposé avant l'ajout, sans extension automatique.
 
 ## Lire les BD et les mangas
