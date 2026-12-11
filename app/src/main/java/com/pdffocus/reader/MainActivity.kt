@@ -369,13 +369,18 @@ class MainActivity:Activity() {
             row(pageView,read)
             pageView.isSelected=pageOnly
             if(!pageOnly)controls.addView(text("Maintenez-glissez pour choisir · Deux doigts pour retirer · Double tap pour corriger",11))
-            // Preview is useful while detection runs; only its own availability controls it.
-            if(busy){val enabled=pageView.isEnabled;setEnabledRecursive(controls,false);pageView.isEnabled=enabled;refreshPageNav();return}
             val prev=button("Précédente"){loadPage(page-1)}.apply{isEnabled=page>0&&!documentLoading}
             val next=button("Suivante"){loadPage(page+1)}.apply{isEnabled=page<count-1&&!documentLoading}
             pages.addView(prev,LinearLayout.LayoutParams(0,dp(44),1f))
             pages.addView(button("Pages ${page+1}/$count"){showPageSummary()},LinearLayout.LayoutParams(0,dp(44),1f))
             pages.addView(next,LinearLayout.LayoutParams(0,dp(44),1f))
+            // Keep the navigation row and page-only control usable during detection.
+            if(busy){
+                val enabled=pageView.isEnabled
+                setEnabledRecursive(controls,false)
+                pageView.isEnabled=enabled
+                refreshPageNav();return
+            }
         }
         setEnabledRecursive(controls,!busy)
         refreshPageNav()
