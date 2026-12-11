@@ -30,7 +30,23 @@ jobs:
       - name: Verify 16 KB native library alignment
         run: python3 scripts/check-16kb-alignment.py app/build/outputs/apk/release/app-*-release-unsigned.apk
       - name: Build, unit tests and lint
-        run: chmod +x gradlew && ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+        env:
+          COMBINED_TEST_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'release/next-reader-test' && github.event.pull_request.base.ref == 'main' }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          args=()
+          if [[ "$COMBINED_TEST_PR" == true ]]; then
+            args+=(-PreleaseVersion=0.10.20-test -PreleaseCode=21)
+          fi
+          ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest "${args[@]}"
+      - uses: actions/upload-artifact@v5
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'release/next-reader-test' && github.event.pull_request.base.ref == 'main'
+        with:
+          name: pdf-focus-combined-test-unsigned
+          path: app/build/outputs/apk/debug/app-*-debug.apk
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v5
         if: always()
         with:
@@ -91,8 +107,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Build the separate Test app for release and emulator smoke test
-        run: ./gradlew --no-daemon assembleDebug -PreleaseVersion=0.10.20-test -PreleaseCode=21
+      - name: Download the Test APKs from the validated build
+        uses: actions/download-artifact@v5
+        with:
+          name: pdf-focus-combined-test-unsigned
+          path: app/build/outputs/apk/debug
       - name: Sign both Test APKs with the pinned Test identity
         env:
           PDF_FOCUS_TEST_SIGNING_BUNDLE: ${{ secrets.PDF_FOCUS_TEST_SIGNING_BUNDLE }}
