@@ -28,10 +28,10 @@ class ContinuousReaderView(context:Context):View(context){
     private var ocrPlan:List<OcrChunk>?=null
     private val exposed=mutableSetOf<Int>()
     private var streamLoading=false
-    private var streamMessage="Préparation de la suite…"
+    private var streamMessage=context.getString(R.string.preparing_more)
     private var streamTail=0f
     /** Keep every previously exposed chunk immutable. Explicit mode switches can opt in to changes. */
-    fun showOcrStream(plan:List<OcrChunk>,texts:Map<Int,String>,loading:Boolean,force:Boolean=false,message:String="Préparation de la suite…",reviewTexts:Map<Int,OcrReviewText> = emptyMap()){
+    fun showOcrStream(plan:List<OcrChunk>,texts:Map<Int,String>,loading:Boolean,force:Boolean=false,message:String=context.getString(R.string.preparing_more),reviewTexts:Map<Int,OcrReviewText> = emptyMap()){
         rememberExposed()
         val anchor=textItems.lastOrNull{it.top<=offset}?:textItems.firstOrNull()
         val relative=anchor?.let{offset-it.top}?:offset
@@ -135,7 +135,7 @@ class ContinuousReaderView(context:Context):View(context){
             val centreY=((b.top+b.bottom)/2-f.source.top)/f.source.height
             restoreComic(f.key,centreY.coerceIn(0f,1f),comicBar+readingHeight/2)
         }
-        contentDescription="Zoom sur la bulle, le dessin reste visible autour. Touchez la bulle à nouveau pour revenir au cadrage précédent."
+        contentDescription=context.getString(R.string.comic_bubble_description)
         announceForAccessibility(contentDescription)
     }
     /** Back or an explicit close while a bubble is zoomed returns to its original framing. */
@@ -144,7 +144,7 @@ class ContinuousReaderView(context:Context):View(context){
         bubbleFocus=null;bubbleOrigin=null
         scroller.forceFinished(true);overpull=0f
         comicFrames.firstOrNull{it.key==origin.key}?.let{f->changeBubbleFraming(f,origin.state){move(origin.offset)}}
-        contentDescription="Lecture continue. Glissez verticalement pour lire les blocs dans votre ordre."
+        contentDescription=context.getString(R.string.continuous_reader_description)
         announceForAccessibility(contentDescription)
         invalidate();return true
     }
@@ -289,7 +289,7 @@ class ContinuousReaderView(context:Context):View(context){
         }
         override fun onFling(a:MotionEvent?,b:MotionEvent,vx:Float,vy:Float):Boolean{if(comic&&gestureAxis!=2)return true;scroller.fling(0,offset.roundToInt(),0,(-vy).roundToInt(),0,0,0,max(0f,totalHeight-readingHeight).roundToInt());postInvalidateOnAnimation();return true}
     })
-    init{gestures.setOnDoubleTapListener(null);setBackgroundColor(Color.WHITE);isFocusable=true;contentDescription="Lecture continue. Glissez verticalement pour lire les blocs dans votre ordre."}
+    init{gestures.setOnDoubleTapListener(null);setBackgroundColor(Color.WHITE);isFocusable=true;contentDescription=context.getString(R.string.continuous_reader_description)}
     fun setDocument(zones:List<Zone>,pageWidth:Int,pageHeight:Int,position:Int=0,backgrounds:Map<Int,Int> = emptyMap(),comicDirection:Int=0,preview:Bitmap?=null){clear();this.comicDirection=comicDirection;comicPreview=if(comicDirection!=0)preview else null;palettes=backgrounds;bands=ContinuousLayout.bands(zones);pw=pageWidth;ph=pageHeight;offset=position.toFloat();lineHeights=zones.mapNotNull{z->ReadingScale.lineHeight(z.lineBottoms,z.box.height)?.let{z.id to it}}.toMap();lineCounts=zones.mapNotNull{z->if(z.lineBottoms.isEmpty())null else z.id to z.lineBottoms.size}.toMap();rebuild()}
     /** True after a reading-mode pinch has committed. */
     var zoomUsed=false;private set
@@ -312,8 +312,8 @@ class ContinuousReaderView(context:Context):View(context){
     }
     /** Called on the UI thread. The snapshot is detached from scrolling and later mode changes. */
     fun articleImagePlan():ArticleImagePlan{
-        check(!streamLoading){"Attendez la fin de la préparation OCR pour partager tous les blocs."}
-        check(tiles.isNotEmpty()||textItems.isNotEmpty()){"Aucun bloc à partager."}
+        if(streamLoading)throw ReaderMessage(R.string.share_ocr_wait)
+        if(tiles.isEmpty()&&textItems.isEmpty())throw ReaderMessage(R.string.no_blocks_to_share)
         if(comic){
             var y=0f;val output=mutableListOf<Tile>();val backgrounds=mutableListOf<ArticleImagePlan.BandSurface>()
             // Include every selected block, including manually added text, at its complete width.
@@ -477,7 +477,7 @@ class ContinuousReaderView(context:Context):View(context){
                 }
             }
             paint.isAntiAlias=true;c.restore()
-            if(!previewDrawn&&tile.key in failed){paint.color=Color.DKGRAY;paint.textSize=14*density;c.drawText("Rendu indisponible · revenez à la page",tile.rect.left+8*density,top+24*density,paint)}
+            if(!previewDrawn&&tile.key in failed){paint.color=Color.DKGRAY;paint.textSize=14*density;c.drawText(context.getString(R.string.render_unavailable),tile.rect.left+8*density,top+24*density,paint)}
         }
         if(motion!=null&&frame!=null){
             // Draw the already displayed sharp tiles during motion, above the preview pixels.
@@ -514,7 +514,7 @@ class ContinuousReaderView(context:Context):View(context){
         if(comic)drawComicBar(c)
         if(overpull>8*density){// Deliberate pull past the end: releasing opens the next page's preparation.
             val ready=overpull>=overpullThreshold
-            val label="Relâchez pour préparer la page suivante ›"
+            val label=context.getString(R.string.release_to_prepare)
             paint.textSize=15*density;paint.typeface=Typeface.create("sans-serif",Typeface.BOLD)
             val tw=paint.measureText(label);val bw=tw+36*density;val bh=44*density;val bx=(width-bw)/2;val by=height-bh-28*density
             paint.style=Paint.Style.FILL;paint.color=Color.rgb(50,109,93);paint.alpha=(120+135*min(1f,overpull/overpullThreshold)).roundToInt()
@@ -528,12 +528,12 @@ class ContinuousReaderView(context:Context):View(context){
         val f=activeComic()?:return;val detail=state(f).detail
         paint.style=Paint.Style.FILL;paint.color=Color.WHITE;c.drawRect(0f,0f,width.toFloat(),comicBar,paint)
         paint.typeface=Typeface.create("sans-serif",Typeface.NORMAL);paint.textAlign=Paint.Align.LEFT;paint.textSize=14*density;paint.color=Color.rgb(37,31,33)
-        c.drawText("Bloc ${f.ordinal+1} · "+if(detail)"Détail" else "Vue entière",12*density,24*density,paint)
-        val label=if(detail)"Vue entière" else if(state(f).scale>0)"Reprendre" else "Agrandir"
+        c.drawText(context.getString(R.string.comic_block_detail, f.ordinal+1, context.getString(if(detail) R.string.detail else R.string.full_view)),12*density,24*density,paint)
+        val label=if(detail)context.getString(R.string.full_view) else if(state(f).scale>0)context.getString(R.string.resume) else context.getString(R.string.enlarge)
         paint.typeface=Typeface.create("sans-serif",Typeface.BOLD);paint.color=Color.rgb(50,109,93)
         val tw=paint.measureText(label);c.drawText(label,width-12*density-tw,24*density,paint)
         paint.typeface=Typeface.create("sans-serif",Typeface.NORMAL);paint.textSize=11*density;paint.color=Color.DKGRAY
-        c.drawText(if(marksFor(f).isNotEmpty())"Touchez le pointillé pour zoomer sur la bulle" else if(detail)"↔ Explorer · ↕ Continuer" else "Appui bref : lire plus grand",12*density,57*density,paint)
+        c.drawText(if(marksFor(f).isNotEmpty())context.getString(R.string.comic_bubble_hint) else if(detail)context.getString(R.string.comic_pan_hint) else context.getString(R.string.comic_detail_hint),12*density,57*density,paint)
         if(detail){comicMaps[f.key]?.let{t->
             val left=width-12*density-t.rect.width();val top=32*density
             val dest=RectF(left,top,left+t.rect.width(),top+t.rect.height())
@@ -555,18 +555,18 @@ class ContinuousReaderView(context:Context):View(context){
         paint.textAlign=Paint.Align.CENTER;paint.typeface=Typeface.create("sans-serif",Typeface.BOLD);paint.color=Color.rgb(37,31,33);paint.textSize=20*density
         c.drawText(endTitle,(l+r)/2,top+34*density,paint)
         paint.typeface=Typeface.create("sans-serif",Typeface.NORMAL);paint.textSize=13*density;paint.color=grey
-        c.drawText(if(hasNextPage)"Revenez à la page ou préparez la suite." else "Dernière page du document.",(l+r)/2,top+56*density,paint)
+        c.drawText(if(hasNextPage)context.getString(R.string.end_page_hint) else context.getString(R.string.last_page),(l+r)/2,top+56*density,paint)
         val bl=l+16*density;val br=r-16*density
         val b1=RectF(bl,top+72*density,br,top+126*density)
         paint.style=Paint.Style.STROKE;paint.strokeWidth=2*density;paint.color=green;c.drawRoundRect(b1,16*density,16*density,paint);paint.style=Paint.Style.FILL
         paint.typeface=Typeface.create("sans-serif",Typeface.BOLD);paint.textSize=16*density;paint.color=green
-        c.drawText("Revenir à la page",(l+r)/2,b1.centerY()+6*density,paint)
+        c.drawText(context.getString(R.string.return_to_page),(l+r)/2,b1.centerY()+6*density,paint)
         if(hasNextPage){
             val b2=RectF(bl,top+138*density,br,top+192*density)
             paint.color=green;c.drawRoundRect(b2,16*density,16*density,paint)
-            paint.color=Color.WHITE;c.drawText("Préparer la page suivante  ›",(l+r)/2,b2.centerY()+6*density,paint)
+            paint.color=Color.WHITE;c.drawText(context.getString(R.string.prepare_next_page),(l+r)/2,b2.centerY()+6*density,paint)
             paint.typeface=Typeface.create("sans-serif",Typeface.NORMAL);paint.color=grey
-            val caption="Elle s'ouvre pour choisir ses blocs, sans lancer sa lecture."
+            val caption=context.getString(R.string.prepare_next_hint)
             var captionSize=12*density;paint.textSize=captionSize
             val available=r-l-32*density
             while(paint.measureText(caption)>available&&captionSize>9*density){captionSize-=density;paint.textSize=captionSize}

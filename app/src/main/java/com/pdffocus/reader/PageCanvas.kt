@@ -132,15 +132,12 @@ class PageCanvas(context:Context):View(context) {
 
     }
     private val gestures=GestureDetector(context,gestureListener)
-    private companion object {
-        const val PAGE_DESCRIPTION="Page PDF. Pincez pour zoomer ; touchez les blocs dans l'ordre. Maintenez puis glissez pour sélectionner. Maintenez deux doigts puis glissez pour retirer. Double tap pour corriger."
-    }
-    init {setBackgroundColor(Color.rgb(245,243,240));contentDescription=PAGE_DESCRIPTION;isFocusable=true}
+    init {setBackgroundColor(Color.rgb(245,243,240));contentDescription=context.getString(R.string.pdf_page_description);isFocusable=true}
     private fun updatePageDescription(){
         contentDescription=when{
-            !showOverlays->"Page PDF sans blocs. Pincez pour zoomer. Faites glisser pour changer de page."
-            removeSelectionMode->"Page PDF. Touchez un bloc numéroté pour le retirer du parcours. Pincez pour zoomer."
-            else->PAGE_DESCRIPTION
+            !showOverlays->context.getString(R.string.pdf_page_only_description)
+            removeSelectionMode->context.getString(R.string.pdf_remove_description)
+            else->context.getString(R.string.pdf_page_description)
         }
     }
     fun isZoomed()=zoom>1f
@@ -152,10 +149,10 @@ class PageCanvas(context:Context):View(context) {
         val b=image
         if(b==null){
             paint.style=Paint.Style.FILL;paint.color=Color.rgb(37,31,33);paint.textAlign=Paint.Align.CENTER;paint.typeface=Typeface.create("sans-serif",Typeface.BOLD);paint.textSize=21*density
-            canvas.drawText("Votre journal,",width/2f,height/2f-55*density,paint)
-            canvas.drawText("à votre rythme.",width/2f,height/2f-27*density,paint)
+            canvas.drawText(context.getString(R.string.welcome_line_one),width/2f,height/2f-55*density,paint)
+            canvas.drawText(context.getString(R.string.welcome_line_two),width/2f,height/2f-27*density,paint)
             paint.typeface=Typeface.create("sans-serif",Typeface.NORMAL);paint.textSize=14*density;paint.color=Color.rgb(90,85,85)
-            for((i,line)in listOf("Ouvrez une page.","Touchez vos blocs dans l'ordre.","Lisez sans déplacer la page.").withIndex())canvas.drawText(line,width/2f,height/2f+12*density+i*24*density,paint)
+            for((i,line)in listOf(context.getString(R.string.welcome_open),context.getString(R.string.welcome_select),context.getString(R.string.welcome_read)).withIndex())canvas.drawText(line,width/2f,height/2f+12*density+i*24*density,paint)
             paint.textAlign=Paint.Align.LEFT;return
         }
         if(b.isRecycled)return

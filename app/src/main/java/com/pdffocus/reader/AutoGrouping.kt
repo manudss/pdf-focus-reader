@@ -2,7 +2,8 @@ package com.pdffocus.reader
 import kotlin.math.*
 /** Suggestions only. Applying a subset is explicit and does not select new reading content. */
 object AutoGrouping {
- data class Group(val ids:Set<Int>,val box:Box,val reason:String)
+ enum class Reason(val resource:Int) { OVERLAP(R.string.group_reason_overlap), COLUMN(R.string.group_reason_column) }
+ data class Group(val ids:Set<Int>,val box:Box,val reason:Reason)
  data class Result(val zones:List<Zone>,val order:List<Int>)
  /** One distinct colour per suggested group, away from selection green and unselected grey; the numbered chip keeps identity past six. */
  val GroupColors=listOf(0xFF805BA7,0xFFD67C24,0xFF4170BE,0xFFB24A6E,0xFF8C6239,0xFF4A4FB0).map{it.toInt()}
@@ -34,7 +35,7 @@ object AutoGrouping {
     groups[i]=ids;groups.removeAt(j);changed=true;break@loop
    }
   }
-  val proposed=groups.filter{it.size>1}.map{ids->val bs=members(ids);Group(ids,box(ids),if(bs.any{a->bs.any{b->a.id!=b.id&&a.box.intersect(b.box)>.5f*min(a.box.area,b.box.area)}})"Blocs imbriqués ou superposés" else "Titre et texte de la même colonne")}
+  val proposed=groups.filter{it.size>1}.map{ids->val bs=members(ids);Group(ids,box(ids),if(bs.any{a->bs.any{b->a.id!=b.id&&a.box.intersect(b.box)>.5f*min(a.box.area,b.box.area)}})Reason.OVERLAP else Reason.COLUMN)}
   return proposed.map{g->g.copy(box=apply(zones,emptyList(),listOf(g),proposed).zones.last().box)}
  }
  fun apply(zones:List<Zone>,order:List<Int>,groups:List<Group>,context:List<Group> = groups):Result{

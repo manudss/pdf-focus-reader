@@ -1,8 +1,9 @@
 package com.pdffocus.reader
 import kotlin.math.*
 /** A cautious geometric candidate, never an assertion that blocks form an article. */
-object ArticleProposal{
- data class Proposal(val ids:List<Int>,val reason:String)
+object ArticleProposal {
+ enum class Reason(val resource:Int) { HEADING(R.string.article_reason_heading), NO_HEADING(R.string.article_reason_no_heading) }
+ data class Proposal(val ids:List<Int>,val reason:Reason)
  fun propose(zones:List<Zone>,seedId:Int,words:List<OcrWord>):Proposal{
   val seed=zones.first{it.id==seedId};val sizes=words.map{it.box.height}.filter{it>0}.sorted();val median=sizes.getOrNull(sizes.size/2)?:.012f
   fun large(z:Zone):Boolean{val ws=words.filter{z.box.contains((it.box.left+it.box.right)/2,(it.box.top+it.box.bottom)/2)};return ws.isNotEmpty()&&ws.count{it.box.height>median*1.5f}>=maxOf(1,ws.size/2)}
@@ -21,7 +22,7 @@ object ArticleProposal{
   val rest=result.filter{it.id!=heading?.id}.sortedBy{it.box.left};val columns=mutableListOf<MutableList<Zone>>()
   for(z in rest){val column=columns.firstOrNull{abs(it.first().box.left-z.box.left)<.04f};if(column==null)columns+=mutableListOf(z)else column+=z}
   val ids=(listOfNotNull(heading?.takeIf{it in result})+columns.flatMap{it.sortedBy{z->z.box.top}}).map{it.id}.distinct()
-  return Proposal(ids,if(heading!=null)"Titre et colonnes proches proposés. Vérifiez les encarts et légendes." else  "Titre non repéré : proposition limitée aux blocs alignés proches. Ajoutez les blocs manquants.")
+  return Proposal(ids,if(heading!=null)Reason.HEADING else  Reason.NO_HEADING)
  }
  fun append(existing:List<Int>,candidate:List<Int>)=existing+candidate.distinct().filter{it !in existing}
 }

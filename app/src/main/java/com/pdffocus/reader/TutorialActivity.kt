@@ -52,10 +52,10 @@ class TutorialActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private val steps = listOf(
-        Triple("Choisir vos blocs", "Maintenez un doigt sur la page, puis glissez sur les blocs à lire. Choisissez-en au moins deux.", "Bien ! Vos blocs sont numérotés dans votre ordre."),
-        Triple("Retirer avec deux doigts", "Maintenez deux doigts sur la page, puis glissez sur un bloc choisi pour le retirer.", "C'est ça : le bloc est retiré du parcours."),
-        Triple("Zoomer en lisant", "Écartez deux doigts pour agrandir, rapprochez-les pour réduire.", "Parfait, le zoom répond."),
-        Triple("Changer de page", "Glissez la page vers la gauche pour voir la suite du document.", "Et voilà : vous savez tout."))
+        Triple(R.string.tutorial_select_title, R.string.tutorial_select_body, R.string.tutorial_select_done),
+        Triple(R.string.tutorial_remove_title, R.string.tutorial_remove_body, R.string.tutorial_remove_done),
+        Triple(R.string.tutorial_zoom_title, R.string.tutorial_zoom_body, R.string.tutorial_zoom_done),
+        Triple(R.string.tutorial_page_title, R.string.tutorial_page_body, R.string.tutorial_page_done))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,7 +65,7 @@ class TutorialActivity : Activity() {
         dots = LinearLayout(this)
         bar.addView(dots, LinearLayout.LayoutParams(0, -2, 1f))
         pass = TextView(this).apply {
-            text = "Passer"; textSize = 15f; setTextColor(grey); setPadding(dp(10), dp(6), dp(2), dp(6))
+            text = getString(R.string.skip); textSize = 15f; setTextColor(grey); setPadding(dp(10), dp(6), dp(2), dp(6))
             setOnClickListener { if (step in steps.indices) advance(true) else finish() }
         }
         bar.addView(pass)
@@ -100,13 +100,13 @@ class TutorialActivity : Activity() {
             }
         }
 
-        status.text = "Préparation de la page d'exercice…"
+        status.text = getString(R.string.tutorial_preparing)
         worker.execute {
             val file = File.createTempFile("tutorial-practice-", ".pdf", cacheDir)
             practiceFile = file
-            assets.open("examples/decouverte.pdf").use { input -> file.outputStream().use { input.copyTo(it) } }
+            assets.open(getString(R.string.demo_asset)).use { input -> file.outputStream().use { input.copyTo(it) } }
             val doc = try { PdfDocument(file) } catch (_: Exception) { null }
-            if (doc == null) { main.post { Toast.makeText(this, "Exercice indisponible.", Toast.LENGTH_SHORT).show(); finish() }; return@execute }
+            if (doc == null) { main.post { Toast.makeText(this, getString(R.string.tutorial_unavailable), Toast.LENGTH_SHORT).show(); finish() }; return@execute }
             document = doc
             val image = doc.preview(2)
             val detected = try { ZoneDetector(applicationContext).also { detector = it }.detect(image) { ended } } catch (_: Exception) { emptyList() }
@@ -116,8 +116,8 @@ class TutorialActivity : Activity() {
                 // Teach the gestures on the newspaper itself, not the example PDF's
                 // instructional banner or footer.
                 zones = TextCoverage.bridgeColumnGaps(detected).filter { it.box.top > .18f && it.box.bottom < .82f }
-                if (zones.size < 2) { status.text = "Les blocs ne sont pas disponibles. Vous pouvez passer cette étape." }
-                else status.text = "À vous : faites le geste dans le cadre vert."
+                if (zones.size < 2) { status.text = getString(R.string.tutorial_no_blocks) }
+                else status.text = getString(R.string.tutorial_start_hint)
                 step = 0; stepStart = 0
                 sync()
                 refreshHint()
@@ -129,13 +129,13 @@ class TutorialActivity : Activity() {
     private fun sync() { canvas.zones = zones; canvas.selection = order }
 
     private fun renderPage(withZones: Boolean) {
-        status.text = "Changement de page…"
+        status.text = getString(R.string.changing_page)
         worker.execute {
             val image = document?.preview(3) ?: return@execute
             main.post {
                 if (ended) { image.recycle(); return@post }
                 val old = canvas.image; canvas.image = image; old?.recycle()
-                page = 3; status.text = "Page 4 sur 9"
+                page = 3; status.text = getString(R.string.page_of, 4, document?.count ?: 9)
                 if (!withZones) { zones = emptyList(); order = emptyList(); sync() }
             }
         }
@@ -143,8 +143,8 @@ class TutorialActivity : Activity() {
 
     private fun refreshHint() {
         val s = steps[step]
-        hintTitle.text = s.first; hintBody.text = s.second
-        pass.text = if (step < steps.size - 1) "Passer" else "Terminer"
+        hintTitle.setText(s.first); hintBody.setText(s.second)
+        pass.text = if (step < steps.size - 1) getString(R.string.skip) else getString(R.string.finish)
         dots.removeAllViews()
         for (i in steps.indices) dots.addView(View(this).apply {
             background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(if (i == step) green else Color.rgb(226, 231, 226)) }
@@ -170,7 +170,7 @@ class TutorialActivity : Activity() {
     private fun advance(skipped: Boolean) {
         if (advancing) return
         advancing = true
-        if (!skipped) { hintTitle.text = steps[step].third; hintBody.text = "" }
+        if (!skipped) { hintTitle.setText(steps[step].third); hintBody.text = "" }
         main.postDelayed({
             if (ended) return@postDelayed
             if (step < steps.size - 1) {
@@ -191,12 +191,12 @@ class TutorialActivity : Activity() {
         val image = canvas.image
         if (image != null) reader.setDocument(if (body.isNotEmpty()) body else zones, image.width, image.height)
         canvas.visibility = View.GONE; reader.visibility = View.VISIBLE
-        status.text = "Mode lecture : pincez pour zoomer."
+        status.text = getString(R.string.tutorial_pinch)
     }
 
     private fun exitReading() {
         reader.clear(); reader.visibility = View.GONE; canvas.visibility = View.VISIBLE
-        status.text = "Page ${page + 1} sur 9"
+        status.text = getString(R.string.page_of, page+1, document?.count ?: 9)
     }
 
     override fun onDestroy() {
