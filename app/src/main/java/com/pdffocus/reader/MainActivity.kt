@@ -404,7 +404,10 @@ class MainActivity:Activity() {
             }else if(pageOnly){
                 row(pageView,read)
             }else{
-                row(pageView,button("Retirer du parcours"){startRemoval()}.apply{isEnabled=order.isNotEmpty()},read)
+                val remove=button("Retirer"){startRemoval()}.apply{
+                    isEnabled=order.isNotEmpty();contentDescription="Retirer du parcours";tooltipText="Retirer du parcours"
+                }
+                row(pageView,remove,read)
                 controls.addView(text("Maintenez-glissez pour choisir · Deux doigts pour retirer · Double tap pour corriger",11))
             }
             val prev=button("Précédente"){loadPage(page-1)}.apply{isEnabled=page>0&&!documentLoading}

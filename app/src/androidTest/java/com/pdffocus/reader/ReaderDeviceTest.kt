@@ -1387,11 +1387,11 @@ class ReaderDeviceTest {
         ActivityScenario.launch<MainActivity>(Intent(c,MainActivity::class.java)).use{scenario->
             val end=System.currentTimeMillis()+15000;var ready=false
             while(!ready&&System.currentTimeMillis()<end){
-                scenario.onActivity{a->ready=findButton(a.window.decorView,"Retirer du parcours")?.isEnabled==true}
+                scenario.onActivity{a->ready=findButton(a.window.decorView,"Retirer")?.isEnabled==true}
                 if(!ready)Thread.sleep(100)
             }
             assertTrue("Saved selections must be ready",ready)
-            scenario.onActivity{a->findButton(a.window.decorView,"Retirer du parcours")!!.performClick()}
+            scenario.onActivity{a->findButton(a.window.decorView,"Retirer")!!.performClick()}
             screenshot(scenario,"retirer-mode")
             fun tap(vararg y:Float){scenario.onActivity{a->
                 val canvas=findCanvas(a.window.decorView)!!
@@ -1419,7 +1419,7 @@ class ReaderDeviceTest {
                 assertTrue(findButton(root,"Terminer")!!.performClick());assertFalse(canvas.removeSelectionMode)
                 assertEquals(chosen,SessionStore(c).get(0)!!.order)
             }
-            scenario.onActivity{a->findButton(a.window.decorView,"Retirer du parcours")!!.performClick()}
+            scenario.onActivity{a->findButton(a.window.decorView,"Retirer")!!.performClick()}
             screenshot(scenario,"retirer-avant-navigation")
             scenario.onActivity{a->a.sliderPage(1);assertFalse(findCanvas(a.window.decorView)!!.removeSelectionMode)}
         }
