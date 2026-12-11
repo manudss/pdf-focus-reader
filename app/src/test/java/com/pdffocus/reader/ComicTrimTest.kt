@@ -58,4 +58,21 @@ class ComicTrimTest {
   val p=page{fill(it,40,40,170,46,0xff000000.toInt());fill(it,60,740,260,745,0xff202020.toInt());fill(it,60,752,230,757,0xff202020.toInt())}
   assertTrue(!ComicTrim.blank(p,w,h,Box(0f,0f,1f,.55f)));assertTrue(!ComicTrim.blank(p,w,h,Box(0f,.9f,1f,1f)))
  }
+ @Test fun readingCropPreservesFaintInkAndNeighbourMarksInsidePreparedFrame(){
+  val border=0xfff2e2b8.toInt();val line=0xffede0b5.toInt()
+  val p=page(border){
+   fill(it,150,160,470,650,0xff203040.toInt())
+   fill(it,186,110,300,170,-1) // protruding speech balloon
+   fill(it,116,300,128,330,line) // faint mark from the neighbouring panel
+  }
+  val source=z(1,whole,true);val image=source.copy(id=2,panel=false)
+  val out=ComicTrim.forReading(listOf(source,image),p,w,h)
+  val shown=out.first().box
+  assertTrue(shown.top>0f&&shown.top<=110f/h);assertTrue(shown.left>0f&&shown.left<=116f/w)
+  assertTrue(shown.right<1f&&shown.bottom<1f);assertEquals(image,out.last());assertEquals(whole,source.box)
+ }
+ @Test fun nearEmptyAndFullBleedCannotBeTrimmed(){
+  val source=z(1,whole,true);val examples=listOf(page{it[401*w+299]=0xff101010.toInt()},page(0xff202020.toInt()))
+  for(example in examples)assertEquals(listOf(source),ComicTrim.forReading(listOf(source),example,w,h))
+ }
 }

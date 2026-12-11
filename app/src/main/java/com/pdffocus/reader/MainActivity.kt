@@ -65,6 +65,8 @@ class MainActivity:Activity() {
     private var pageOnly=false
     private var orderBeforeRemoval:List<Int>?=null
     private val removing get()=orderBeforeRemoval!=null
+    // Transient crops for BD/Manga view and its images in OCR mode. The prepared frames stay intact.
+    private var comicReadingCrops:Map<Int,Box> = emptyMap()
     private var frameIndex=0;private var reading=false;private var busy=false
     private var articleIds:List<Int>?=null
     private var articleReason=""
@@ -517,7 +519,14 @@ class MainActivity:Activity() {
         val p=preview?:return;readingSettings=false;currentOrdinal=frameIndex;reading=true;canvas.visibility=View.GONE;reader.visibility=View.VISIBLE
         reader.endTitle="Fin de la page ${page+1}";reader.hasNextPage=page<count-1
         val chosen=readingZones(p)
-        reader.setDocument(chosen.map{ReadingWhitespace.trim(p,it)},p.width,p.height,scrollPosition,chosen.associate{it.id to readingColor(it.box)},when{pageMode==PageMode.MANGA->-1;pageMode==PageMode.COMIC||pageMode==PageMode.AUTO&&chosen.any{it.panel}->1;else->0});if(ocrReading)prepareOcr();updateControls()
+        val direction=when{pageMode==PageMode.MANGA->-1;pageMode==PageMode.COMIC||pageMode==PageMode.AUTO&&chosen.any{it.panel}->1;else->0}
+        val display=if(direction!=0&&chosen.any{it.panel}){
+            val pixels=IntArray(p.width*p.height);p.getPixels(pixels,0,p.width,0,0,p.width,p.height)
+            ComicTrim.forReading(chosen,pixels,p.width,p.height)
+        }else chosen
+        comicReadingCrops=display.zip(chosen).filter{(shown,source)->shown.box!=source.box}.associate{(shown,_)->shown.id to shown.box}
+        reader.setDocument(display.map{ReadingWhitespace.trim(p,it)},p.width,p.height,scrollPosition,display.associate{it.id to readingColor(it.box)},direction)
+        if(ocrReading)prepareOcr();updateControls()
     }
     private fun selectMode(mode:Int){
         ocrReading=mode==2;cleanReading=mode!=0
@@ -564,7 +573,7 @@ class MainActivity:Activity() {
         val p=preview?:return
         if(force&&ocrLoading){ocrRun++;detector?.cancel();ocrLoading=false}
         val chosen=readingZones(p)
-        val newPlan=OcrChunks.plan(chosen,recognizedWords.orEmpty()){OcrRasterLines.chunks(p,it)}
+        val newPlan=OcrChunks.plan(chosen.map{z->comicReadingCrops[z.id]?.let{z.copy(box=it)}?:z},recognizedWords.orEmpty()){OcrRasterLines.chunks(p,it)}
         if(chunkPlan!=newPlan){ocrRun++;detector?.cancel();ocrLoading=false;chunkPlan=newPlan;rawChunks.clear();improvedChunks.clear();secondChunks.clear();for(c in chunkPlan)if(c.words.isNotEmpty())rawChunks[c.key]=c.words}
         ocrNotice="";displayOcr(force);updateControls()
         if(ocrLoading)return
@@ -612,7 +621,7 @@ class MainActivity:Activity() {
             finally{second?.close();image.recycle()}
         }
     }
-    private fun exitReader(){ocrRun++;detector?.cancel();ocrLoading=false;saveSession();reader.clear();reader.visibility=View.GONE;canvas.visibility=View.VISIBLE;++generation;reading=false;busy=false;canvas.reading=false;canvas.image=preview;readingBitmap?.recycle();readingBitmap=null;sync()}
+    private fun exitReader(){comicReadingCrops=emptyMap();ocrRun++;detector?.cancel();ocrLoading=false;saveSession();reader.clear();reader.visibility=View.GONE;canvas.visibility=View.VISIBLE;++generation;reading=false;busy=false;canvas.reading=false;canvas.image=preview;readingBitmap?.recycle();readingBitmap=null;sync()}
     private data class GroupUndo(val page:Int,val zones:List<Zone>,val order:List<Int>,val applied:AutoGrouping.Result)
     private var groupUndo:GroupUndo?=null
     private var groupDialog:Dialog?=null
