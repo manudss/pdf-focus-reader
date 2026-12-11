@@ -209,11 +209,15 @@ class ReaderDeviceTest {
         rect(200f,185f,676f,366f,Color.BLACK);rect(206f,191f,670f,360f,Color.WHITE)
         rect(708f,126f,844f,241f,Color.WHITE) // light illustration without text
         paint.color=Color.BLACK;paint.textSize=43f;drawing.drawText("REGARDE LA",241f,258f,paint);drawing.drawText("RIVIÈRE !",241f,324f,paint)
+        // Open caption straight on the art: no closed light contour encloses it.
+        paint.textSize=40f;drawing.drawText("IL FAUT PARTIR",80f,150f,paint);drawing.drawText("MAINTENANT",80f,196f,paint)
         val panel=Zone(1,Box(.03f,.078f,.965f,.865f),Kind.IMAGE,manual=true,panel=true)
         val marks=ZoneDetector(c).comicBubbles(source,listOf(panel.box)){false}
-        assertEquals("Only the enclosed text region is a bubble",1,marks.size)
-        val mark=marks.single().box
+        assertEquals("The enclosed bubble and the contour-free caption are both marked",2,marks.size)
+        val caption=marks[0].box;val mark=marks[1].box
         assertTrue(mark.contains(.45f,.30f));assertFalse(mark.contains(.82f,.20f))
+        assertTrue("The caption mark is centred on its text",caption.contains(.26f,.18f))
+        assertFalse("The caption mark leaves the blank illustration out",caption.contains(.82f,.20f))
         ins.runOnMainSync{
             val width=1000;val height=1430
             fun mount(view:View){view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));view.layout(0,0,width,height)}
@@ -231,22 +235,35 @@ class ReaderDeviceTest {
             assertEquals(listOf(panel),preparation.zones);assertEquals(listOf(1),preparation.selection)
             val reader=ContinuousReaderView(c);mount(reader)
             reader.onRequest={tile,revision->reader.accept(tile,revision,raster(tile.source,kotlin.math.round(tile.rect.width()).toInt().coerceAtLeast(1),kotlin.math.round(tile.rect.height()).toInt().coerceAtLeast(1)))}
-            var request:Box?=null
-            reader.onBubbleRequest={box,w,h,reply->request=box;reply(raster(box,w,h))}
             reader.setDocument(listOf(panel),source.width,source.height,0,emptyMap(),1);reader.setBubbleMarks(marks)
             reader.zoomBy(1.15f)
             val position=reader.currentPosition()
-            val frame=(ContinuousReaderView::class.java.getDeclaredField("comicFrames").apply{isAccessible=true}.get(reader)as List<*>).first()!!
-            fun coords(k:String)=frame.javaClass.getDeclaredField(k).apply{isAccessible=true}.getFloat(frame)
-            val scale=coords("scale");val bar=80*c.resources.displayMetrics.density
-            val px=coords("left")+((mark.left+mark.right)/2-panel.box.left)*source.width*scale
-            val py=coords("top")+((mark.top+mark.bottom)/2-panel.box.top)*source.height*scale+bar-position
+            val bar=80*c.resources.displayMetrics.density
+            fun frame()=(ContinuousReaderView::class.java.getDeclaredField("comicFrames").apply{isAccessible=true}.get(reader)as List<*>).first()!!
+            fun point(x:Float,y:Float):Pair<Float,Float>{
+                val f=frame()
+                fun coord(k:String)=f.javaClass.getDeclaredField(k).apply{isAccessible=true}.getFloat(f)
+                return (coord("left")+(x-panel.box.left)*source.width*coord("scale"))to(coord("top")+(y-panel.box.top)*source.height*coord("scale")+bar-reader.currentPosition())
+            }
+            val (px,py)=point((mark.left+mark.right)/2,(mark.top+mark.bottom)/2)
             assertTrue(px in 0f..width.toFloat());assertTrue(py in bar..height.toFloat())
             fun tap(x:Float,y:Float){val now=android.os.SystemClock.uptimeMillis();for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)){MotionEvent.obtain(now,now,action,x,y,0).also{reader.dispatchTouchEvent(it);it.recycle()}}}
             capture(reader,"").recycle();val before=capture(reader,"bd-bulle-detail-avant")
-            tap(px,py);assertEquals(mark,request)
-            val zoomed=capture(reader,"bd-bulle-agrandie");assertFalse(before.sameAs(zoomed));zoomed.recycle()
-            tap(width*.5f,height*.5f);assertEquals(position,reader.currentPosition())
+            tap(px,py)
+            val zoomed=capture(reader,"bd-bulle-zoom");assertFalse(before.sameAs(zoomed))
+            // The zoom centres the bubble inside the panel, and the drawing stays visible around it.
+            val (zx,zy)=point((mark.left+mark.right)/2,(mark.top+mark.bottom)/2)
+            assertTrue(zx in width*.25f..width*.75f);assertTrue(zy in bar+100f..height-100f)
+            val (fx,fy)=point(510f/960,397f/870)
+            var art=fx in 40f..width-40f&&fy in bar+40f..height-40f
+            var found=false
+            if(art)for(dy in -30..30 step 6){for(dx in -30..30 step 6){
+                val p=zoomed.getPixel((fx+dx).toInt().coerceIn(0,width-1),(fy+dy).toInt().coerceIn(0,height-1))
+                if(kotlin.math.abs(Color.red(p)-48)<28&&kotlin.math.abs(Color.green(p)-78)<28&&kotlin.math.abs(Color.blue(p)-111)<28){found=true;break}
+            };if(found)break}
+            assertTrue("The drawing around the bubble stays visible",found)
+            zoomed.recycle()
+            tap(zx,zy);assertEquals(position,reader.currentPosition())
             val restored=capture(reader,"bd-bulle-retour-detail");assertTrue("The full viewport is restored pixel for pixel",before.sameAs(restored));before.recycle();restored.recycle()
             reader.clear()
         }

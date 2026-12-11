@@ -177,13 +177,6 @@ class MainActivity:Activity() {
 
             }
         }
-        reader.onBubbleRequest={box,w,h,reply->
-            val token=generation;val target=page
-            worker.execute{
-                val result=try{if(token==generation)document?.region(target,box,w,h)else null}catch(_:Exception){null}
-                main.post{if(token==generation&&reading)reply(result)else result?.recycle()}
-            }
-        }
         canvas.onViewportReady={}
         canvas.onPageSwipe={dir->if(!documentLoading&&!reading){val target=page+dir;if(target in 0 until count)loadPage(target)}}
         reader.onReturnToPage={exitReader()}

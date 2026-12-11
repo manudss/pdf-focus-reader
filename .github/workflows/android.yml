@@ -92,7 +92,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Build the separate Test app for release and emulator smoke test
-        run: ./gradlew --no-daemon assembleDebug -PreleaseVersion=0.10.18-test -PreleaseCode=19
+        run: ./gradlew --no-daemon assembleDebug -PreleaseVersion=0.10.19-test -PreleaseCode=20
       - name: Sign both Test APKs with the pinned Test identity
         env:
           PDF_FOCUS_TEST_SIGNING_BUNDLE: ${{ secrets.PDF_FOCUS_TEST_SIGNING_BUNDLE }}
@@ -115,7 +115,7 @@ jobs:
         with:
           name: pdf-focus-combined-test-signed
           path: |
-            signed-test/pdf-focus-test-0.10.18-arm64.apk
+            signed-test/pdf-focus-test-0.10.19-arm64.apk
             signed-test/SHA256SUMS.txt
             combined-test-smoke/
           retention-days: 14
@@ -141,19 +141,19 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          APK=signed/signed-test/pdf-focus-test-0.10.18-arm64.apk
+          APK=signed/signed-test/pdf-focus-test-0.10.19-arm64.apk
           SUMS=signed/signed-test/SHA256SUMS.txt
           test "$(sha256sum "$APK" | cut -d' ' -f1)" = "$(head -1 "$SUMS" | cut -d' ' -f1)"
           (cd evidence && zip -qr ../emulator-evidence.zip device-tests.txt app/build/device-screenshots)
           zip -qr emulator-evidence.zip signed/combined-test-smoke
-          if gh release view v0.10.18-test --repo "$GITHUB_REPOSITORY" --json isPrerelease >/tmp/pdf-existing-release.json 2>/tmp/pdf-existing-release.error; then
-            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.10.18-test" --jq .object.sha)" = "$HEAD_SHA"
+          if gh release view v0.10.19-test --repo "$GITHUB_REPOSITORY" --json isPrerelease >/tmp/pdf-existing-release.json 2>/tmp/pdf-existing-release.error; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.10.19-test" --jq .object.sha)" = "$HEAD_SHA"
             jq -e '.isPrerelease == true' /tmp/pdf-existing-release.json
           else
             grep -qi 'release not found' /tmp/pdf-existing-release.error
-            gh release create v0.10.18-test "$APK" "$SUMS" emulator-evidence.zip --repo "$GITHUB_REPOSITORY" --target "$HEAD_SHA" --prerelease --title "PDF Focus Test 0.10.18" --notes "Préversion séparée de PDF Focus Reader : page seule, retrait de blocs au toucher, détection Journal améliorée, marges BD réduites et zoom des bulles. Build testé sur émulateur. Commit : $HEAD_SHA."
+            gh release create v0.10.19-test "$APK" "$SUMS" emulator-evidence.zip --repo "$GITHUB_REPOSITORY" --target "$HEAD_SHA" --prerelease --title "PDF Focus Test 0.10.19" --notes "Préversion séparée de PDF Focus Reader : page seule, retrait de blocs au toucher, détection Journal améliorée, marges BD réduites, bulles et cartouches repérés même sans contour fermé, et zoom sur la bulle dans le dessin. Build testé sur émulateur. Commit : $HEAD_SHA."
           fi
-          gh release view v0.10.18-test --repo "$GITHUB_REPOSITORY" --json url,isPrerelease,assets
+          gh release view v0.10.19-test --repo "$GITHUB_REPOSITORY" --json url,isPrerelease,assets
 
   sign-test:
     needs: [build, device-tests]

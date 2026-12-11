@@ -46,7 +46,7 @@ internal object ComicBubbles {
             val id=votes.maxByOrNull{it.value}?.key?:continue
             wordsByRegion.getOrPut(id){mutableListOf()}+=word
         }
-        return wordsByRegion.mapNotNull{(id,text)->
+        val marks=wordsByRegion.mapNotNull{(id,text)->
             val r=regions[id-1];val b=Box(r.left.toFloat()/w,r.top.toFloat()/h,r.right.toFloat()/w,r.bottom.toFloat()/h)
             if(r.left==0||r.top==0||r.right==w||r.bottom==h||b.width<.035f||b.height<.018f)return@mapNotNull null
             if(r.area<.38f*(r.right-r.left)*(r.bottom-r.top))return@mapNotNull null
@@ -55,13 +55,56 @@ internal object ComicBubbles {
             if(text.sumOf{it.text.count(Char::isLetterOrDigit)}<3)return@mapNotNull null
             val padded=b.pad((min(b.width,b.height)*.05f).coerceIn(.002f,.008f))
             Mark(padded)
-        }.sortedWith(compareBy<Mark>{it.box.top}.thenBy{it.box.left})
+        }
+        if(cancelled())return emptyList()
+        return (marks+textMarks(words,panels,marks)).sortedWith(compareBy<Mark>{it.box.top}.thenBy{it.box.left})
     }
 
-    /** Full width for ordinary bubbles; an unusually tall one fits wholly on screen. */
-    fun fitted(source:Box,pw:Int,ph:Int,availableWidth:Float,availableHeight:Float):Pair<Float,Float>{
-        val w=source.width*pw;val h=source.height*ph
-        val scale=min(availableWidth/w,availableHeight/h)
-        return w*scale to h*scale
+    /** Words outside every enclosed region still form a mark when they line up as comic text:
+     *  an open caption, a broken contour or text drawn straight on the art keeps its own
+     *  dashed marker, centred on the words instead of a contour that was never found. */
+    private data class Cluster(var box:Box,var lineHeight:Float,var lines:Int,val words:MutableList<OcrWord>)
+
+    private fun textMarks(words:List<OcrWord>,panels:List<Box>,contourMarks:List<Mark>):List<Mark>{
+        val spare=words.filter{w->
+            w.confidence>=30f&&w.text.count{it.isLetterOrDigit()}>=2&&
+                contourMarks.none{it.box.intersect(w.box)>w.box.area*.35f}
+        }
+        if(spare.isEmpty())return emptyList()
+        val lines=mutableListOf<Cluster>()
+        for(word in spare.sortedWith(compareBy({(it.box.top+it.box.bottom)/2},{it.box.left}))){
+            var target:Cluster?=null;var best=0f
+            for(line in lines){
+                val overlap=min(line.box.bottom,word.box.bottom)-max(line.box.top,word.box.top)
+                val gap=max(word.box.left-line.box.right,line.box.left-word.box.right)
+                if(overlap>=min(line.box.height,word.box.height)*.45f&&overlap>best&&gap<=max(line.lineHeight,word.box.height)*2.5f){target=line;best=overlap}
+            }
+            if(target==null)lines+=Cluster(word.box,word.box.height,1,mutableListOf(word))
+            else{target.words+=word;target.box=target.box.union(word.box);target.lineHeight=max(target.lineHeight,word.box.height)}
+        }
+        val groups=mutableListOf<Cluster>()
+        for(line in lines.sortedBy{it.box.top}){
+            var target:Cluster?=null
+            for(group in groups){
+                val gap=line.box.top-group.box.bottom
+                val side=min(group.box.right,line.box.right)-max(group.box.left,line.box.left)
+                val centred=abs((group.box.left+group.box.right)-(line.box.left+line.box.right))<=max(group.box.width,line.box.width)*.4f
+                if(gap>=-group.lineHeight*.5f&&gap<=group.lineHeight*1.15f&&(side>=min(group.box.width,line.box.width)*.3f||centred)){target=group;break}
+            }
+            if(target==null)groups+=Cluster(line.box,line.lineHeight,line.lines,line.words)
+            else{target.words+=line.words;target.box=target.box.union(line.box);target.lineHeight=max(target.lineHeight,line.lineHeight);target.lines+=line.lines}
+        }
+        val out=mutableListOf<Mark>()
+        for(group in groups){
+            if(group.words.sumOf{it.text.count(Char::isLetterOrDigit)}<4)continue
+            val b=group.box
+            val mark=Box(b.left-group.lineHeight*.75f,b.top-group.lineHeight*.55f,b.right+group.lineHeight*.75f,b.bottom+group.lineHeight*.55f).clamp()
+            if(mark.width<.02f||mark.height<.012f)continue
+            val panel=panels.maxByOrNull{it.intersect(mark)}?:continue
+            if(panel.intersect(mark)<mark.area*.55f||mark.area>panel.area*.6f)continue
+            if(contourMarks.any{it.box.intersect(mark)>mark.area*.5f}||out.any{it.box.intersect(mark)>mark.area*.5f})continue
+            out+=Mark(mark)
+        }
+        return out
     }
 }

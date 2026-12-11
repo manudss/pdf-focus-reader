@@ -19,7 +19,7 @@ try:
   metadata=subprocess.run([str(bt/'aapt'),'dump','badging',str(src)],check=True,capture_output=True,text=True).stdout
   package=re.search(r"package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",metadata)
   assert package and package.group(1)=='com.pdffocus.reader.test', 'Only the separate Test application may be signed here'
-  if args.include_x86: assert package.group(2,3)==('19','0.10.18-test'), 'Unexpected combined Test version'
+  if args.include_x86: assert package.group(2,3)==('20','0.10.19-test'), 'Unexpected combined Test version'
   version=package.group(3).removesuffix('-test')
   dest=out/f'pdf-focus-test-{version}-{arch}.apk'
   subprocess.run([str(bt/'apksigner'),'sign','--ks',str(key),'--ks-pass','file:'+str(password),'--key-pass','file:'+str(keypassword),'--ks-key-alias',bundle['alias'],'--out',str(dest),str(src)],check=True,capture_output=True)

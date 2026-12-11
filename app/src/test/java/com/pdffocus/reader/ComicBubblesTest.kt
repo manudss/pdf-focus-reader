@@ -22,10 +22,30 @@ class ComicBubblesTest {
         assertTrue(detected[0].box.right<detected[1].box.left)
         assertTrue(ComicBubbles.detect(p,w,h,listOf(box(15,15,290,105)),words){true}.isEmpty())
     }
-    @Test fun bubbleEnlargesToWidthUnlessItMustFitHeight(){
-        val (w,h)=ComicBubbles.fitted(Box(0f,0f,.5f,.5f),600,300,320f,620f)
-        assertEquals(320f,w,.001f);assertEquals(160f,h,.001f)
-        val (narrow,tall)=ComicBubbles.fitted(Box(0f,0f,.25f,1f),400,500,320f,600f)
-        assertEquals(120f,narrow,.001f);assertEquals(600f,tall,.001f)
+    @Test fun textWithoutClosedContourIsMarkedAndCentred(){
+        val p=IntArray(w*h){dark}
+        val panel=box(8,8,292,192)
+        val line1=box(60,40,150,54);val line2=box(64,58,146,72)
+        val words=listOf(
+            OcrWord("IL",box(60,40,76,54),line1),OcrWord("FAUT",box(80,40,110,54),line1),OcrWord("PARTIR",box(114,40,150,54),line1),
+            OcrWord("MAINTENANT",line2,line2))
+        val detected=ComicBubbles.detect(p,w,h,listOf(panel),words)
+        assertEquals(1,detected.size)
+        val mark=detected.single().box
+        assertTrue(mark.left<line1.left&&mark.right>line1.right&&mark.top<line1.top&&mark.bottom>line2.bottom)
+        assertEquals((line1.left+line1.right)/2,(mark.left+mark.right)/2,.02f)
+        assertEquals((line1.top+line2.bottom)/2,(mark.top+mark.bottom)/2,.02f)
+        assertTrue(panel.contains((mark.left+mark.right)/2,(mark.top+mark.bottom)/2))
+    }
+    @Test fun isolatedTinyOrCoveredTextGetsNoExtraMark(){
+        val p=IntArray(w*h){dark}
+        val a=box(35,25,119,74);fill(p,a,-1)
+        val words=listOf(
+            OcrWord("bonjour",box(47,41,106,57),a),
+            OcrWord("III",box(140,120,158,132),box(140,120,158,132)),
+            OcrWord("oui",box(160,150,178,162),box(160,150,178,162)))
+        val detected=ComicBubbles.detect(p,w,h,listOf(box(15,15,110,105),box(120,110,290,195)),words)
+        assertEquals("Covered words add nothing and a lone 3-letter fragment is not a caption",1,detected.size)
+        assertTrue(detected.single().box.contains(.25f,.24f))
     }
 }
