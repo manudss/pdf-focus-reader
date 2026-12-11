@@ -56,9 +56,12 @@ class EnglishDeviceTest {
                 val root = activity.window.decorView
                 assertEquals("Page 3 of 9", activity.getString(R.string.page_of, 3, 9))
                 assertNotNull(find(root, "Pages 3/9"))
+                layoutAtWindowSize(root)
                 val read = find(root, "Read (")!!
                 assertTrue("Read is enabled with detected blocks", read.isEnabled)
-                assertTrue("Read has been laid out", read.isLaidOut)
+                // CI can defer Android window traversal while the emulator has no focus.
+                // Measure the already-attached real view tree at its window size for screenshots.
+                assertTrue("Read has a size after layout", read.width > 0 && read.height > 0)
                 shot(root, "en-sample")
                 assertTrue("Read dispatches its click", read.performClick())
                 assertTrue("Reader mode opens from the localized button", field<Boolean>(activity,"reading"))
@@ -67,6 +70,7 @@ class EnglishDeviceTest {
             Thread.sleep(850)
             scenario.onActivity { activity ->
                 assertEquals(View.VISIBLE, field<ContinuousReaderView>(activity,"reader").visibility)
+                layoutAtWindowSize(activity.window.decorView)
                 shot(activity.window.decorView, "en-reading")
             }
         }
@@ -78,6 +82,7 @@ class EnglishDeviceTest {
             }
             Thread.sleep(350)
             scenario.onActivity { activity ->
+                layoutAtWindowSize(activity.window.decorView)
                 assertEquals("Choose your blocks", field<TextView>(activity, "hintTitle").text)
                 assertTrue("English exercise must detect blocks", field<List<Zone>>(activity, "zones").size >= 2)
                 shot(activity.window.decorView, "en-tutorial")
@@ -111,6 +116,16 @@ class EnglishDeviceTest {
         if (view is Button && view.text.toString().startsWith(label)) return view
         if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i), label)?.let { return it }
         return null
+    }
+
+    private fun layoutAtWindowSize(view: View) {
+        assertTrue("Window has a measurable area", view.width > 0 && view.height > 0)
+        val width = view.width
+        val height = view.height
+        view.forceLayout()
+        view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+        view.layout(0, 0, width, height)
     }
 
     private fun shot(view: View, name: String) {
