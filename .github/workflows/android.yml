@@ -19,6 +19,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Verify French and English translation coverage
+        run: python3 scripts/localization/check-resources.py
       - name: Test automatic release version planning
         run: python3 scripts/test-release-plan.py
       - name: Test App Bundle signing path (jarsigner, pinned identity)
@@ -31,6 +33,7 @@ jobs:
         run: python3 scripts/check-16kb-alignment.py app/build/outputs/apk/release/app-*-release-unsigned.apk
       - name: Build, unit tests and lint
         env:
+          LOCALIZATION_PILOT_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/locale-fr-en' && github.event.pull_request.base.ref == 'main' }}
           COMBINED_TEST_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'release/next-reader-test' && github.event.pull_request.base.ref == 'main' }}
         run: |
           set -euo pipefail
@@ -38,6 +41,8 @@ jobs:
           args=()
           if [[ "$COMBINED_TEST_PR" == true ]]; then
             args+=(-PreleaseVersion=0.10.20-test -PreleaseCode=21)
+          elif [[ "$LOCALIZATION_PILOT_PR" == true ]]; then
+            args+=(-PreleaseVersion=0.10.21-test -PreleaseCode=22)
           fi
           ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest "${args[@]}"
       - uses: actions/upload-artifact@v5
@@ -45,6 +50,13 @@ jobs:
         with:
           name: pdf-focus-combined-test-unsigned
           path: app/build/outputs/apk/debug/app-*-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v5
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/locale-fr-en' && github.event.pull_request.base.ref == 'main'
+        with:
+          name: pdf-focus-localization-pilot-unsigned
+          path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v5
@@ -80,20 +92,31 @@ jobs:
             ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest
             adb install -r app/build/outputs/apk/debug/app-x86_64-debug.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -r com.pdffocus.reader.test.test/androidx.test.runner.AndroidJUnitRunner | tee device-tests.txt
+            adb shell cmd locale set-app-locales com.pdffocus.reader.test --user 0 --locales en-US
+            adb shell cmd locale get-app-locales com.pdffocus.reader.test --user 0
+            adb shell am instrument -w -r -e class com.pdffocus.reader.EnglishDeviceTest com.pdffocus.reader.test.test/androidx.test.runner.AndroidJUnitRunner | tee english-device-tests.txt
+            mkdir -p app/build/device-screenshots-en
+            adb pull /sdcard/Android/data/com.pdffocus.reader.test/files/screenshots/. app/build/device-screenshots-en || true
+            adb shell pm clear com.pdffocus.reader.test
+            adb shell cmd locale set-app-locales com.pdffocus.reader.test --user 0 --locales fr-FR
+            adb shell cmd locale get-app-locales com.pdffocus.reader.test --user 0
+            adb shell am instrument -w -r -e notClass com.pdffocus.reader.EnglishDeviceTest com.pdffocus.reader.test.test/androidx.test.runner.AndroidJUnitRunner | tee device-tests.txt
             adb logcat -d > device-logcat.txt
             adb pull /sdcard/Android/data/com.pdffocus.reader.test/files/screenshots app/build/device-screenshots || true
             grep -q 'OK (53 tests)' device-tests.txt
+            grep -q 'OK (1 test)' english-device-tests.txt
       - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: android-device-test-results
           path: |
             device-tests.txt
+            english-device-tests.txt
             device-logcat.txt
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
             app/build/device-screenshots/
+            app/build/device-screenshots-en/
           retention-days: 14
 
   sign-combined-test:
@@ -292,3 +315,31 @@ jobs:
           set -euo pipefail
           gh release create v0.10.17-test --repo "$GITHUB_REPOSITORY" --target "$HEAD_SHA" --prerelease --title "PDF Focus Test 0.10.17" --notes "Test prerelease (package com.pdffocus.reader.test, in-place update over Test 0.10.16). Seam-cut panel detection for frameless comic pages in Comic and Manga modes: thin gutters and hanging speech balloons no longer fuse panels or fall back to the whole page. Built from commit $HEAD_SHA. Experimental: no diagonal panels, no old coloured scans. Stable app untouched." signed-test/pdf-focus-test-0.10.17-arm64.apk signed-test/SHA256SUMS.txt emulator-evidence.zip
           gh release view v0.10.17-test --repo "$GITHUB_REPOSITORY" --json url,isPrerelease,isDraft,assets | tee -a "$GITHUB_STEP_SUMMARY"
+
+  sign-localization-pilot:
+    needs: [build, device-tests]
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/locale-fr-en' && github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v5
+        with:
+          name: pdf-focus-localization-pilot-unsigned
+          path: app/build/outputs/apk/debug
+      - name: Sign the ARM64 APK with the pinned Test identity
+        env:
+          PDF_FOCUS_TEST_SIGNING_BUNDLE: ${{ secrets.PDF_FOCUS_TEST_SIGNING_BUNDLE }}
+        run: |
+          python3 scripts/sign-test-apk.py
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging signed-test/pdf-focus-test-0.10.21-arm64.apk | sed -n '1p' | grep -F "package: name='com.pdffocus.reader.test' versionCode='22' versionName='0.10.21-test'"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: pdf-focus-localization-pilot-signed
+          path: signed-test/pdf-focus-test-0.10.21-arm64.apk
+          if-no-files-found: error
+          retention-days: 14
