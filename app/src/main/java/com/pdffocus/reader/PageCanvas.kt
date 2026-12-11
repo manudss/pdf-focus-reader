@@ -7,6 +7,7 @@ import kotlin.math.*
 /** Original page and detected rectangles. Touch coordinates invert the exact display matrix. */
 class PageCanvas(context:Context):View(context) {
     var image:Bitmap?=null;set(value){field=value;resetZoom();invalidate()}
+    internal var bubbleMarks=emptyList<ComicBubbles.Mark>();set(value){field=value;invalidate()}
     var zones:List<Zone> = emptyList();set(value){field=value;invalidate()}
     var selection:List<Int> = emptyList();set(value){finishSelectionReveal();field=value;invalidate()}
     private var revealedSelections=Int.MAX_VALUE
@@ -201,6 +202,9 @@ class PageCanvas(context:Context):View(context) {
         editBox?.let{box->
             val rect=screenRect(box);paint.color=Color.rgb(57,126,108);paint.style=Paint.Style.STROKE;paint.strokeWidth=2*density;canvas.drawRect(rect,paint)
             for((_,p)in handles(rect)){paint.style=Paint.Style.FILL;paint.color=Color.WHITE;canvas.drawRect(p.x-5*density,p.y-5*density,p.x+5*density,p.y+5*density,paint);paint.color=Color.rgb(57,126,108);paint.style=Paint.Style.STROKE;canvas.drawRect(p.x-5*density,p.y-5*density,p.x+5*density,p.y+5*density,paint)}
+        }
+        if(!reading&&!mergeMode&&!moveMode&&!drawMode&&editBox==null){
+            for(mark in bubbleMarks)ComicBubbleIndicator.draw(canvas,screenRect(mark.box),density)
         }
         paint.style=Paint.Style.FILL
     }

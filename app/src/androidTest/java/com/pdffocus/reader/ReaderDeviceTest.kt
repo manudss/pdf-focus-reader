@@ -198,6 +198,60 @@ class ReaderDeviceTest {
         }
         if(!b.isRecycled)b.recycle()
     }
+    @Test fun comicBubbleMarksZoomAndReturnToPreviousDetailViewport(){
+        val ins=InstrumentationRegistry.getInstrumentation();val c=ins.targetContext
+        val source=Bitmap.createBitmap(960,870,Bitmap.Config.ARGB_8888).apply{eraseColor(Color.WHITE)}
+        val drawing=Canvas(source);val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{typeface=Typeface.DEFAULT_BOLD}
+        fun rect(l:Float,t:Float,r:Float,b:Float,color:Int){paint.color=color;drawing.drawRect(l,t,r,b,paint)}
+        rect(32f,70f,925f,750f,Color.BLACK);rect(36f,74f,921f,746f,Color.rgb(113,175,184))
+        rect(40f,490f,920f,745f,Color.rgb(75,139,116));paint.color=Color.rgb(253,219,111);drawing.drawCircle(785f,395f,58f,paint)
+        paint.color=Color.rgb(48,78,111);drawing.drawCircle(510f,397f,55f,paint);rect(474f,434f,548f,600f,paint.color)
+        rect(200f,185f,676f,366f,Color.BLACK);rect(206f,191f,670f,360f,Color.WHITE)
+        rect(708f,126f,844f,241f,Color.WHITE) // light illustration without text
+        paint.color=Color.BLACK;paint.textSize=43f;drawing.drawText("REGARDE LA",241f,258f,paint);drawing.drawText("RIVIÈRE !",241f,324f,paint)
+        val panel=Zone(1,Box(.03f,.078f,.965f,.865f),Kind.IMAGE,manual=true,panel=true)
+        val marks=ZoneDetector(c).comicBubbles(source,listOf(panel.box)){false}
+        assertEquals("Only the enclosed text region is a bubble",1,marks.size)
+        val mark=marks.single().box
+        assertTrue(mark.contains(.45f,.30f));assertFalse(mark.contains(.82f,.20f))
+        ins.runOnMainSync{
+            val width=1000;val height=1430
+            fun mount(view:View){view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));view.layout(0,0,width,height)}
+            fun capture(view:View,name:String):Bitmap{
+                val image=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);view.draw(Canvas(image))
+                if(name.isNotEmpty())File(File(c.getExternalFilesDir(null),"screenshots").apply{mkdirs()},"$name.png").outputStream().use{image.compress(Bitmap.CompressFormat.PNG,100,it)}
+                return image
+            }
+            fun raster(box:Box,w:Int,h:Int):Bitmap{
+                val crop=Rect((box.left*source.width).toInt(),(box.top*source.height).toInt(),(box.right*source.width).toInt(),(box.bottom*source.height).toInt())
+                return Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also{Canvas(it).drawBitmap(source,crop,Rect(0,0,w,h),Paint(Paint.FILTER_BITMAP_FLAG))}
+            }
+            val preparation=PageCanvas(c).apply{image=source;zones=listOf(panel);selection=listOf(1);bubbleMarks=marks}
+            mount(preparation);capture(preparation,"bd-bulle-repere").recycle()
+            assertEquals(listOf(panel),preparation.zones);assertEquals(listOf(1),preparation.selection)
+            val reader=ContinuousReaderView(c);mount(reader)
+            reader.onRequest={tile,revision->reader.accept(tile,revision,raster(tile.source,kotlin.math.round(tile.rect.width()).toInt().coerceAtLeast(1),kotlin.math.round(tile.rect.height()).toInt().coerceAtLeast(1)))}
+            var request:Box?=null
+            reader.onBubbleRequest={box,w,h,reply->request=box;reply(raster(box,w,h))}
+            reader.setDocument(listOf(panel),source.width,source.height,0,emptyMap(),1);reader.setBubbleMarks(marks)
+            reader.zoomBy(1.15f)
+            val position=reader.currentPosition()
+            val frame=(ContinuousReaderView::class.java.getDeclaredField("comicFrames").apply{isAccessible=true}.get(reader)as List<*>).first()!!
+            fun coords(k:String)=frame.javaClass.getDeclaredField(k).apply{isAccessible=true}.getFloat(frame)
+            val scale=coords("scale");val bar=80*c.resources.displayMetrics.density
+            val px=coords("left")+((mark.left+mark.right)/2-panel.box.left)*source.width*scale
+            val py=coords("top")+((mark.top+mark.bottom)/2-panel.box.top)*source.height*scale+bar-position
+            assertTrue(px in 0f..width.toFloat());assertTrue(py in bar..height.toFloat())
+            fun tap(x:Float,y:Float){val now=android.os.SystemClock.uptimeMillis();for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)){MotionEvent.obtain(now,now,action,x,y,0).also{reader.dispatchTouchEvent(it);it.recycle()}}}
+            capture(reader,"").recycle();val before=capture(reader,"bd-bulle-detail-avant")
+            tap(px,py);assertEquals(mark,request)
+            val zoomed=capture(reader,"bd-bulle-agrandie");assertFalse(before.sameAs(zoomed));zoomed.recycle()
+            tap(width*.5f,height*.5f);assertEquals(position,reader.currentPosition())
+            val restored=capture(reader,"bd-bulle-retour-detail");assertTrue("The full viewport is restored pixel for pixel",before.sameAs(restored));before.recycle();restored.recycle()
+            reader.clear()
+        }
+        source.recycle()
+    }
     @Test fun preparationModesDriveDetectionCoverageDirectionAndManualProtection(){
         val i=InstrumentationRegistry.getInstrumentation();val c=i.targetContext
         val source=File(c.cacheDir,"mode-source.pdf");c.assets.open("examples/decouverte.pdf").use{a->source.outputStream().use{a.copyTo(it)}}
