@@ -104,12 +104,16 @@ class ComicReaderDeviceTest {
       if(step in 5..10){assertTrue(field(reader,"pinchLive").getBoolean(reader));assertEquals("No new raster requests while fingers move",0,rasters)}
       val shot=Bitmap.createBitmap(reader.width,reader.height,Bitmap.Config.ARGB_8888)
       reader.draw(Canvas(shot))
+      File(dir,"bd-pinch-${step.toString().padStart(2,'0')}.png").outputStream().use{shot.compress(Bitmap.CompressFormat.PNG,100,it)}
       if(step>=4){
        var art=0
+       // The focal point can fall on the green disc, orange disc, or ochre background
+       // after the previous horizontal pan. All three are artwork, unlike the white canvas.
        for(y in (250*d).toInt()-25..(250*d).toInt()+25 step 5)for(x in shot.width/2-25..shot.width/2+25 step 5){
-        val p=shot.getPixel(x,y);if(Color.red(p)-Color.blue(p)>20)art++
+        val p=shot.getPixel(x,y);val r=Color.red(p);val g=Color.green(p);val b=Color.blue(p)
+        if((maxOf(r,g,b)-minOf(r,g,b))>26)art++
        }
-       assertTrue("Artwork is present under the fingers at step $step",art>55)
+       assertTrue("Artwork is present under the fingers at step $step ($art samples)",art>55)
       }
       if(step==6)midFrame=shot.copy(Bitmap.Config.ARGB_8888,false)
       if(step==10){
@@ -125,7 +129,6 @@ class ComicReaderDeviceTest {
        assertTrue("Letting go keeps the same artwork under the fingers ($matching/$n)",matching>n*.80f)
        previous.recycle()
       }
-      File(dir,"bd-pinch-${step.toString().padStart(2,'0')}.png").outputStream().use{shot.compress(Bitmap.CompressFormat.PNG,100,it)}
       shot.recycle()
      }
     }
