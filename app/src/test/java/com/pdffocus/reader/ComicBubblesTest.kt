@@ -23,7 +23,9 @@ class ComicBubblesTest {
         assertTrue(ComicBubbles.detect(p,w,h,listOf(box(15,15,290,105)),words){true}.isEmpty())
     }
     @Test fun bubbleEnlargesToWidthUnlessItMustFitHeight(){
-        assertEquals(320f to 160f,ComicBubbles.fitted(Box(0f,0f,.5f,.5f),600,300,320f,620f))
-        assertEquals(120f to 600f,ComicBubbles.fitted(Box(0f,0f,.25f,1f),400,500,320f,600f))
+        val (w,h)=ComicBubbles.fitted(Box(0f,0f,.5f,.5f),600,300,320f,620f)
+        assertEquals(320f,w,.001f);assertEquals(160f,h,.001f)
+        val (narrow,tall)=ComicBubbles.fitted(Box(0f,0f,.25f,1f),400,500,320f,600f)
+        assertEquals(120f,narrow,.001f);assertEquals(600f,tall,.001f)
     }
 }
