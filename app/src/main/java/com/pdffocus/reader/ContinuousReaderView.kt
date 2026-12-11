@@ -66,6 +66,60 @@ class ContinuousReaderView(context:Context):View(context){
     @Volatile private var revision=0
     @Volatile private var horizontal=0f
     private var multiTouch=false
+    private var bubbleMarks=emptyList<ComicBubbles.Mark>()
+    private var focusedBubble:Box?=null
+    private var bubbleImage:Bitmap?=null
+    private var bubbleUnavailable=false
+    private var bubbleRequest=0
+    internal var onBubbleRequest:((Box,Int,Int,(Bitmap?)->Unit)->Unit)?=null
+    internal fun setBubbleMarks(value:List<ComicBubbles.Mark>){
+        if(value!=bubbleMarks){closeBubble();bubbleMarks=value;invalidate()}
+    }
+    private fun bubbleRect(box:Box):RectF{
+        val (w,h)=ComicBubbles.fitted(box,pw,ph,(width-16*density).coerceAtLeast(1f),(height-72*density).coerceAtLeast(1f))
+        val y=(height+46*density)/2
+        return RectF((width-w)/2,y-h/2,(width+w)/2,y+h/2)
+    }
+    private fun openBubble(box:Box){
+        val render=onBubbleRequest?:return
+        scroller.forceFinished(true);overpull=0f;focusedBubble=box;bubbleUnavailable=false
+        val expected=++bubbleRequest;val rect=bubbleRect(box)
+        contentDescription="Bulle agrandie. Touchez ou revenez en arrière pour retrouver la case."
+        announceForAccessibility(contentDescription)
+        render(box,ceil(rect.width()).toInt().coerceAtLeast(1),ceil(rect.height()).toInt().coerceAtLeast(1)){image->
+            if(expected==bubbleRequest&&focusedBubble==box){bubbleImage?.recycle();bubbleImage=image;bubbleUnavailable=image==null;invalidate()}
+            else image?.recycle()
+        }
+        invalidate()
+    }
+    internal fun closeBubble():Boolean{
+        if(focusedBubble==null)return false
+        ++bubbleRequest;focusedBubble=null;bubbleImage?.recycle();bubbleImage=null;bubbleUnavailable=false
+        contentDescription="Lecture continue. Glissez verticalement pour lire les blocs dans votre ordre."
+        invalidate();return true
+    }
+    private fun markRect(frame:ComicFrame,mark:Box):RectF=RectF(
+        frame.left+(mark.left-frame.source.left)*pw*frame.scale,
+        frame.top+(mark.top-frame.source.top)*ph*frame.scale,
+        frame.left+(mark.right-frame.source.left)*pw*frame.scale,
+        frame.top+(mark.bottom-frame.source.top)*ph*frame.scale)
+    private fun marksFor(frame:ComicFrame)=bubbleMarks.filter{mark->
+        val b=mark.box;frame.source.contains((b.left+b.right)/2,(b.top+b.bottom)/2)
+    }
+    private fun drawFocusedBubble(c:Canvas,box:Box){
+        val rect=bubbleRect(box)
+        paint.style=Paint.Style.FILL;paint.color=Color.rgb(249,247,245);c.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)
+        paint.color=Color.WHITE;c.drawRect(rect,paint)
+        bubbleImage?.let{c.drawBitmap(it,null,rect,paint)}
+        paint.color=Color.rgb(86,53,115);paint.textSize=14*density;paint.textAlign=Paint.Align.LEFT
+        paint.typeface=Typeface.create("sans-serif",Typeface.BOLD)
+        c.drawText("Bulle agrandie",12*density,26*density,paint)
+        val close="Revenir à la case";c.drawText(close,width-12*density-paint.measureText(close),26*density,paint)
+        if(bubbleImage==null){paint.textSize=12*density;paint.textAlign=Paint.Align.CENTER
+            c.drawText(if(bubbleUnavailable)"Bulle indisponible · touchez pour revenir" else "Chargement de la bulle…",width/2f,rect.centerY(),paint)
+            paint.textAlign=Paint.Align.LEFT
+        }
+    }
     private var comicDirection=0
     private var comicStates=mutableMapOf<Int,ComicReading.State>()
     private data class ComicFrame(val key:Int,val ordinal:Int,val source:Box,val top:Float,val bottom:Float,val scale:Float,val fit:Float,val left:Float,val fullWidth:Float)
@@ -161,6 +215,10 @@ class ContinuousReaderView(context:Context):View(context){
                 if(hasNextPage&&fy>=top+138*density&&fy<=top+192*density){onNextPage?.invoke();return true}
             }
             if(comic){
+                val contentY=e.y+offset-comicBar
+                val source=frameAt(contentY)
+                val hit=source?.let{frame->marksFor(frame).filter{markRect(frame,it.box).contains(e.x,contentY)}.minByOrNull{it.box.area}}
+                if(hit!=null&&onBubbleRequest!=null){openBubble(hit.box);return true}
                 val f=if(e.y<comicBar)activeComic()else frameAt(e.y+offset-comicBar)
                 if(f!=null){toggleComic(f,if(e.y<comicBar)comicBar+min(readingHeight/2,180*density)else e.y);return true}
                 return false
@@ -178,7 +236,7 @@ class ContinuousReaderView(context:Context):View(context){
     /** True after a reading-mode pinch has committed. */
     var zoomUsed=false;private set
     fun zoomBy(f:Float){if(comic){activeComic()?.let{zoomComic(it.key,f,width/2f,comicBar+readingHeight/2)};return};zoomUsed=true;if(ocrTexts!=null){val fraction=if(totalHeight>0)offset/totalHeight else 0f;fontSize=(fontSize*f).coerceIn(14f,38f);rebuild();move(fraction*totalHeight);return};val fraction=if(totalHeight>0)offset/totalHeight else 0f;magnification=(magnification*f).coerceIn(1f,2f);val limit=max(0f,(width*magnification-width)/2);horizontal=horizontal.coerceIn(-limit,limit);rebuild();move(fraction*totalHeight)}
-    fun clear(){comicDirection=0;comicStates.clear();comicFrames=emptyList();comicMaps=emptyMap();comicZoom=1.5f;pinchKey=null;ocrPlan=null;reviews=emptyMap();exposed.clear();streamLoading=false;ocrTexts=null;textItems=emptyList();revision++;pending.clear();failed.clear();bitmaps.evictAll();tiles=emptyList();bands=emptyList();surfaces=emptyList();palettes=emptyMap();offset=0f;horizontal=0f;magnification=1f;totalHeight=0f;overpull=0f;scroller.forceFinished(true);invalidate()}
+    fun clear(){closeBubble();bubbleMarks=emptyList();comicDirection=0;comicStates.clear();comicFrames=emptyList();comicMaps=emptyMap();comicZoom=1.5f;pinchKey=null;ocrPlan=null;reviews=emptyMap();exposed.clear();streamLoading=false;ocrTexts=null;textItems=emptyList();revision++;pending.clear();failed.clear();bitmaps.evictAll();tiles=emptyList();bands=emptyList();surfaces=emptyList();palettes=emptyMap();offset=0f;horizontal=0f;magnification=1f;totalHeight=0f;overpull=0f;scroller.forceFinished(true);invalidate()}
     /** Worker-side guard: discard queued work made obsolete by zoom, mode or a long swipe. */
     fun needsRender(tile:Tile,expected:Int)=expected==revision&&(comicMaps[tile.chunkKey]?.key==tile.key||tile.rect.bottom>=offset-height*.5f&&tile.rect.top<=offset+height*1.5f&&tile.rect.right>=horizontal-width*.25f&&tile.rect.left<=horizontal+width*1.25f)
     fun skipRequest(tile:Tile,expected:Int){if(expected==revision){pending.remove(tile.key);invalidate()}}
@@ -190,6 +248,7 @@ class ContinuousReaderView(context:Context):View(context){
         val atEnd=oldh>0&&totalHeight>oldh&&offset>=totalHeight-oldh-2f
         val anchor=if(comic&&oldh>0)frameAt(offset+(oldh-comicBar)/2)else null
         val sy=anchor?.let{((offset+(oldh-comicBar)/2-it.top)/(it.bottom-it.top)).coerceIn(0f,1f)}
+        closeBubble()
         super.onSizeChanged(w,h,oldw,oldh)
         if(w>0&&h>0){rebuild();if(anchor!=null&&sy!=null)restoreComic(anchor.key,sy,comicBar+readingHeight/2)else if(atEnd)move(totalHeight-readingHeight)}
     }
@@ -280,7 +339,7 @@ class ContinuousReaderView(context:Context):View(context){
     }
     internal fun move(value:Float){offset=value.coerceIn(0f,max(0f,totalHeight-readingHeight));val ordinal=(tiles.filter{it.rect.bottom>=offset}.map{it.rect.top to it.ordinal}+textItems.filter{it.top+it.layout.height>=offset}.map{it.top to it.ordinal}).minByOrNull{it.first}?.second?:0;val atEnd=offset>=max(0f,totalHeight-readingHeight)-1f&&offset>0f;val shown=if(atEnd)max(ordinal,max(tiles.maxOfOrNull{it.ordinal}?:0,textItems.maxOfOrNull{it.ordinal}?:0))else ordinal;onProgress?.invoke(shown,offset.roundToInt());invalidate()}
     override fun onDraw(c:Canvas){
-        super.onDraw(c);c.save();c.clipRect(0,0,width,height)
+        super.onDraw(c);focusedBubble?.let{drawFocusedBubble(c,it);return};c.save();c.clipRect(0,0,width,height)
         c.translate(0f,comicBar);if(comic)c.clipRect(0f,0f,width.toFloat(),readingHeight)
         if(!comic&&pinchLive&&pinchScale!=1f)c.scale(pinchScale,pinchScale,pinchFx,pinchFy)
         c.translate(-horizontal,-offset)
@@ -303,6 +362,13 @@ class ContinuousReaderView(context:Context):View(context){
                 paint.isAntiAlias=false;c.drawBitmap(image,null,dest,paint);paint.isAntiAlias=true;c.restore()
             }
             if(tile.key in failed){paint.color=Color.DKGRAY;paint.textSize=14*density;c.drawText("Rendu indisponible · revenez à la page",tile.rect.left+8*density,tile.rect.top+24*density,paint)}
+        }
+        if(comic&&!pinchLive){
+            for(f in comicFrames)if(f.bottom>=offset&&f.top<=offset+readingHeight){
+                c.save();c.clipRect(max(0f,f.left),f.top,min(width.toFloat(),f.left+f.fullWidth),f.bottom)
+                for(mark in marksFor(f))ComicBubbleIndicator.draw(c,markRect(f,mark.box),density)
+                c.restore()
+            }
         }
         val near=tiles.filter{it.rect.bottom>=offset-height*.5f&&it.rect.top<=offset+height*1.5f&&it.rect.right>=horizontal-width*.25f&&it.rect.left<=horizontal+width*1.25f}
         val ordered=near.sortedWith(compareBy<Tile>{if(it in visible)0 else 1}.thenBy{abs(it.rect.centerY()-(offset+height*.5f))+abs(it.rect.centerX()-(horizontal+width*.5f))})
@@ -338,7 +404,7 @@ class ContinuousReaderView(context:Context):View(context){
         paint.typeface=Typeface.create("sans-serif",Typeface.BOLD);paint.color=Color.rgb(50,109,93)
         val tw=paint.measureText(label);c.drawText(label,width-12*density-tw,24*density,paint)
         paint.typeface=Typeface.create("sans-serif",Typeface.NORMAL);paint.textSize=11*density;paint.color=Color.DKGRAY
-        c.drawText(if(detail)"↔ Explorer · ↕ Continuer" else "Appui bref : lire plus grand",12*density,57*density,paint)
+        c.drawText(if(marksFor(f).isNotEmpty())"Touchez le pointillé pour lire la bulle" else if(detail)"↔ Explorer · ↕ Continuer" else "Appui bref : lire plus grand",12*density,57*density,paint)
         if(detail){comicMaps[f.key]?.let{t->
             val left=width-12*density-t.rect.width();val top=32*density
             val dest=RectF(left,top,left+t.rect.width(),top+t.rect.height())
@@ -381,6 +447,10 @@ class ContinuousReaderView(context:Context):View(context){
     }
     override fun computeScroll(){if(scroller.computeScrollOffset()){move(scroller.currY.toFloat());postInvalidateOnAnimation()}}
     override fun onTouchEvent(e:MotionEvent):Boolean{
+        if(focusedBubble!=null){
+            if(e.actionMasked==MotionEvent.ACTION_UP){closeBubble();performClick()}
+            return true
+        }
         if(e.actionMasked==MotionEvent.ACTION_DOWN){multiTouch=false;gestureAxis=0;gestureStartX=e.x;gestureStartY=e.y;gestureKey=if(comic)frameAt(e.y+offset-comicBar)?.key else null}
         if(e.pointerCount>1&&!multiTouch){multiTouch=true;overpull=0f;val cancel=MotionEvent.obtain(e);cancel.action=MotionEvent.ACTION_CANCEL;gestures.onTouchEvent(cancel);cancel.recycle()}
         if(e.actionMasked==MotionEvent.ACTION_CANCEL&&comic){pinchLive=false;pinchScale=1f;pinchKey=null}
