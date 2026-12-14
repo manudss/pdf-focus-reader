@@ -90,7 +90,7 @@ class EnglishDeviceTest {
                             rendered = darkPixels > 80
                         } finally { bitmap.recycle() }
                     }
-                    if (rendered) shot(root, "en-reading")
+                    if (rendered) shot(root, "en-reading-auto-evidence")
                 }
                 rendered
             }
@@ -130,6 +130,17 @@ class EnglishDeviceTest {
                 shot(root, "en-move")
                 assertTrue("Cancel leaves move mode", find(root, "Cancel")!!.performClick())
             }
+            // Show a carefully framed sample column, as a reader can do with Add.
+            scenario.onActivity { activity ->
+                setReadingFrames(activity, listOf(Zone(101, Box(.069f,.251f,.483f,.563f),Kind.TEXT,manual=true)))
+                assertTrue(find(activity.window.decorView, "Read (")!!.performClick())
+            }
+            eventually("the framed newspaper column renders") {
+                var rendered = false
+                scenario.onActivity { activity -> rendered = captureReading(activity, "en-reading") }
+                rendered
+            }
+            scenario.onActivity { assertTrue(find(it.window.decorView, "Page view")!!.performClick()) }
             // Store captures: the fictional comic page, prepared and read in English.
             scenario.onActivity { it.sliderPage(6) }
             eventually("comic page loads") {
@@ -171,6 +182,13 @@ class EnglishDeviceTest {
                 val root = activity.window.decorView
                 layoutAtWindowSize(root)
                 shot(root, "en-comic-setup")
+                // The sample also demonstrates manual framing when automatic panels cut through artwork.
+                val panels = (0..5).map { i ->
+                    val x = (42 + (i % 2) * 263) / 595f
+                    val y = (158 + (i / 2) * 194) / 842f
+                    Zone(101 + i, Box(x, y, x + 248 / 595f, y + 174 / 842f), Kind.IMAGE, manual=true, panel=true)
+                }
+                setReadingFrames(activity, panels)
                 val read = find(root, "Read (")!!
                 assertTrue("Read is enabled with comic panels", read.isEnabled)
                 assertTrue("Read dispatches its click", read.performClick())
@@ -178,27 +196,7 @@ class EnglishDeviceTest {
             }
             eventually("English comic panels render in the reading view") {
                 var rendered = false
-                scenario.onActivity { activity ->
-                    val view = field<ContinuousReaderView>(activity, "reader")
-                    assertEquals(View.VISIBLE, view.visibility)
-                    val root = activity.window.decorView
-                    layoutAtWindowSize(root)
-                    if (view.width > 0 && view.height > 0) {
-                        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-                        view.draw(Canvas(bitmap))
-                        try {
-                            var darkPixels = 0
-                            for (y in 8 until view.height * 3 / 4 step 4) {
-                                for (x in view.width / 12 until view.width * 11 / 12 step 4) {
-                                    val pixel = bitmap.getPixel(x,y)
-                                    if ((pixel and 0xff) < 170 && ((pixel ushr 8) and 0xff) < 170 && ((pixel ushr 16) and 0xff) < 170) darkPixels++
-                                }
-                            }
-                            rendered = darkPixels > 80
-                        } finally { bitmap.recycle() }
-                    }
-                    if (rendered) shot(root, "en-comic-reading")
-                }
+                scenario.onActivity { activity -> rendered = captureReading(activity, "en-comic-reading") }
                 rendered
             }
         }
@@ -225,6 +223,35 @@ class EnglishDeviceTest {
             }
             scenario.onActivity { assertEquals("Done", field<TextView>(it,"pass").text) }
         }
+    }
+
+    private fun setReadingFrames(activity: MainActivity, zones: List<Zone>) {
+        for ((name, value) in listOf("zones" to zones, "order" to zones.map { it.id }, "scrollPosition" to 0)) {
+            activity.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(activity, value)
+        }
+        activity.javaClass.getDeclaredMethod("sync", Boolean::class.javaPrimitiveType!!)
+            .apply { isAccessible = true }.invoke(activity, false)
+    }
+
+    private fun captureReading(activity: MainActivity, name: String): Boolean {
+        val view = field<ContinuousReaderView>(activity, "reader")
+        assertEquals(View.VISIBLE, view.visibility)
+        val root = activity.window.decorView
+        layoutAtWindowSize(root)
+        if (view.width <= 0 || view.height <= 0) return false
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        val ready = try {
+            view.draw(Canvas(bitmap))
+            var ink = 0
+            for (y in view.height / 5 until view.height * 4 / 5 step 4)
+                for (x in view.width / 8 until view.width * 7 / 8 step 4) {
+                    val color = bitmap.getPixel(x,y)
+                    if ((color and 255) < 150 && ((color ushr 8) and 255) < 150 && ((color ushr 16) and 255) < 150) ink++
+                }
+            ink > 160
+        } finally { bitmap.recycle() }
+        if (ready) shot(root, name)
+        return ready
     }
 
     private fun eventually(message: String, check: () -> Boolean) {
