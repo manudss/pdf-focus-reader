@@ -1,5 +1,6 @@
 package com.pdffocus.reader
 
+import android.app.Dialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -93,6 +94,113 @@ class EnglishDeviceTest {
                 }
                 rendered
             }
+            // Store captures: menu sheet and move-block mode, in English, on the same page.
+            scenario.onActivity { activity ->
+                assertTrue("Page view exits reading", find(activity.window.decorView, "Page view")!!.performClick())
+            }
+            eventually("page view is back") {
+                var back = false
+                scenario.onActivity { back = !field<Boolean>(it, "reading") }
+                back
+            }
+            scenario.onActivity { activity -> find(activity.window.decorView, "Menu")!!.performClick() }
+            eventually("menu sheet opens") {
+                var open = false
+                scenario.onActivity { open = field<Dialog?>(it, "menuDialog") != null }
+                open
+            }
+            scenario.onActivity { activity ->
+                val dialog = field<Dialog>(activity, "menuDialog")
+                val view = dialog.window!!.decorView
+                layoutDialog(view, activity.window.decorView)
+                assertTrue("English menu entries are present", hasText(view, "Open another PDF") && hasText(view, "Replay tutorial"))
+                shot(view, "en-menu")
+                dialog.dismiss()
+            }
+            scenario.onActivity { activity ->
+                val zones = field<List<Zone>>(activity, "zones")
+                val order = field<List<Int>>(activity, "order")
+                val first = zones.first { it.id == order.first() }
+                activity.javaClass.getDeclaredMethod("beginMove", Zone::class.java).apply { isAccessible = true }.invoke(activity, first)
+            }
+            Thread.sleep(600)
+            scenario.onActivity { activity ->
+                val root = activity.window.decorView
+                layoutAtWindowSize(root)
+                shot(root, "en-move")
+                assertTrue("Cancel leaves move mode", find(root, "Cancel")!!.performClick())
+            }
+            // Store captures: the fictional comic page, prepared and read in English.
+            scenario.onActivity { it.sliderPage(6) }
+            eventually("comic page loads") {
+                var ready = false
+                scenario.onActivity {
+                    ready = field<Boolean>(it, "pageReady") && field<Int>(it, "page") == 6 &&
+                        !field<Boolean>(it, "busy") && !field<Boolean>(it, "detecting")
+                }
+                ready
+            }
+            scenario.onActivity { find(it.window.decorView, "Comics")!!.performClick() }
+            eventually("comics preview opens") {
+                var shown = false
+                scenario.onActivity { shown = field<Dialog?>(it, "modePreviewDialog") != null }
+                shown
+            }
+            eventually("comics preview proposes panels") {
+                var enabled = false
+                scenario.onActivity { activity ->
+                    val dialog = field<Dialog>(activity, "modePreviewDialog")
+                    enabled = find(dialog.window!!.decorView, "Apply")?.isEnabled == true
+                }
+                enabled
+            }
+            scenario.onActivity { activity ->
+                val dialog = field<Dialog>(activity, "modePreviewDialog")
+                find(dialog.window!!.decorView, "Apply")!!.performClick()
+            }
+            eventually("comic panels applied") {
+                var ready = false
+                scenario.onActivity {
+                    ready = field<Boolean>(it, "pageReady") && field<List<Int>>(it, "order").isNotEmpty() &&
+                        field<PageMode>(it, "pageMode") == PageMode.COMIC
+                }
+                ready
+            }
+            Thread.sleep(800)
+            scenario.onActivity { activity ->
+                val root = activity.window.decorView
+                layoutAtWindowSize(root)
+                shot(root, "en-comic-setup")
+                val read = find(root, "Read (")!!
+                assertTrue("Read is enabled with comic panels", read.isEnabled)
+                assertTrue("Read dispatches its click", read.performClick())
+                assertTrue("Comic reading mode opens", field<Boolean>(activity, "reading"))
+            }
+            eventually("English comic panels render in the reading view") {
+                var rendered = false
+                scenario.onActivity { activity ->
+                    val view = field<ContinuousReaderView>(activity, "reader")
+                    assertEquals(View.VISIBLE, view.visibility)
+                    val root = activity.window.decorView
+                    layoutAtWindowSize(root)
+                    if (view.width > 0 && view.height > 0) {
+                        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                        view.draw(Canvas(bitmap))
+                        try {
+                            var darkPixels = 0
+                            for (y in 8 until view.height * 3 / 4 step 4) {
+                                for (x in view.width / 12 until view.width * 11 / 12 step 4) {
+                                    val pixel = bitmap.getPixel(x,y)
+                                    if ((pixel and 0xff) < 170 && ((pixel ushr 8) and 0xff) < 170 && ((pixel ushr 16) and 0xff) < 170) darkPixels++
+                                }
+                            }
+                            rendered = darkPixels > 80
+                        } finally { bitmap.recycle() }
+                    }
+                    if (rendered) shot(root, "en-comic-reading")
+                }
+                rendered
+            }
         }
         ActivityScenario.launch<TutorialActivity>(Intent(context, TutorialActivity::class.java)).use { scenario ->
             eventually("English tutorial detects its exercise") {
@@ -132,10 +240,26 @@ class EnglishDeviceTest {
     private fun <T> field(activity: Any, name: String) = activity.javaClass.getDeclaredField(name)
         .apply { isAccessible = true }.get(activity) as T
 
+    private fun hasText(view: View, label: String): Boolean {
+        if (view is TextView && view.text.toString().startsWith(label)) return true
+        if (view is ViewGroup) for (i in 0 until view.childCount) if (hasText(view.getChildAt(i), label)) return true
+        return false
+    }
+
     private fun find(view: View, label: String): Button? {
         if (view is Button && view.text.toString().startsWith(label)) return view
         if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i), label)?.let { return it }
         return null
+    }
+
+    private fun layoutDialog(view: View, host: View) {
+        val width = host.width
+        val height = host.height
+        assertTrue("Window has a measurable area", width > 0 && height > 0)
+        view.forceLayout()
+        view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST))
+        view.layout(0, 0, width, view.measuredHeight.coerceAtMost(height))
     }
 
     private fun layoutAtWindowSize(view: View) {
