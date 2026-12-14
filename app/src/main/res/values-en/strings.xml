@@ -214,6 +214,7 @@
     <string name="privacy_help">"Privacy and help"</string>
     <string name="privacy_help_body">"Your PDF, blocks and reading order stay on this device. No internet permission, ads or account. A private copy of the last PDF is kept so you can resume reading.\n\nBlock detection can miss or combine areas. Use Add to draw a block. Double-tap to edit one. Touch and drag to choose several blocks. Pinch to zoom and drag to move around an enlarged page.\n\nZoom cannot recover detail from a blurry scan. Results depend on the document and your phone."</string>
     <string name="privacy_policy">"Privacy policy"</string>
+    <string name="privacy_policy_path">"privacy-en.html"</string>
     <string name="privacy_policy_detail">"Opens the full online policy in your browser."</string>
     <string name="private_offline">"Private, offline reading"</string>
     <string name="private_offline_account">"Private reading, offline and without an account"</string>

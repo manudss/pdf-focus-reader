@@ -214,6 +214,7 @@
     <string name="privacy_help">"Confidentialité et aide"</string>
     <string name="privacy_help_body">"Le PDF, les zones et les parcours restent sur cet appareil. Aucune permission Internet, publicité ou compte. Une copie privée du dernier PDF est conservée pour reprendre la lecture.\n\nLa détection peut manquer ou fusionner des zones. + Bloc permet de cadrer à la main ; un double tap ouvre la correction. Maintenez et glissez pour choisir plusieurs blocs. Pincez pour zoomer et faites glisser la page agrandie.\n\nLe zoom ne recrée pas les détails d'un scan flou. Le résultat dépend du document et des capacités de votre téléphone."</string>
     <string name="privacy_policy">"Politique de confidentialité"</string>
+    <string name="privacy_policy_path">"confidentialite.html"</string>
     <string name="privacy_policy_detail">"La politique complète, hébergée en ligne, ouverte dans le navigateur."</string>
     <string name="private_offline">"Lecture privée, hors ligne"</string>
     <string name="private_offline_account">"Lecture privée, sans compte et hors ligne"</string>

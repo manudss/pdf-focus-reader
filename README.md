@@ -2,6 +2,8 @@
 
 Lire un journal ou une BD en PDF sur un téléphone, bloc par bloc, hors ligne et sans compte.
 
+*[In English](README-EN.md)*
+
 PDF Focus est une application Android native qui découpe chaque page en blocs (titres, colonnes, images, cases) et les enchaîne dans un ruban de lecture continu, cadré à la largeur de l'écran. Fini le pincement-zoom et les allers-retours dans la page : on choisit ses blocs, on appuie sur **Lire**, on fait défiler.
 
 - **100 % privé** : aucun compte, aucune publicité, aucune API distante, aucune permission Internet. Tout est analysé et conservé sur l'appareil.
@@ -50,7 +52,7 @@ PDF Focus est une application Android native qui découpe chaque page en blocs (
 
 ## État du projet
 
-Version stable **1.0.x** : l'APK (arm64 et x86_64) et ses sommes de contrôle SHA-256 se téléchargent depuis les [releases GitHub](https://github.com/manudss/pdf-focus-reader/releases). Installation manuelle, sans magasin d'applications.
+Version stable **1.0.x** : l'APK (arm64 et x86_64) et ses sommes de contrôle SHA-256 se téléchargent depuis les [releases GitHub](https://github.com/manudss/pdf-focus-reader/releases). Installation manuelle ou depuis [Google Play](https://play.google.com/store/apps/details?id=com.pdffocus.reader).
 
 Limites connues :
 
@@ -63,7 +65,7 @@ Une page de présentation animée accompagne le dépôt (captures réelles sur d
 
 ## Construire et tester
 
-Android 8.0+ (API 26), JDK 17, SDK Android 35. Kotlin, vues Android natives, PdfRenderer, Tesseract4Android et ONNX Runtime.
+Android 8.0+ (API 26), JDK 17, SDK Android 36. Kotlin, vues Android natives, PdfRenderer, Tesseract4Android et ONNX Runtime.
 
 ```sh
 ./gradlew testDebugUnitTest lintDebug assembleDebug
