@@ -27,14 +27,14 @@ class PageThumbnails(context:Context,val pageCount:Int,val currentPage:Int,priva
  internal fun pendingCount()=pending.size
  override fun getView(position:Int,convertView:View?,parent:ViewGroup):View {
   val holder=(convertView?.tag as? Cell)?:run{val root=LinearLayout(c).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(5),dp(5),dp(5),dp(5))};val image=ImageView(c).apply{scaleType=ImageView.ScaleType.FIT_CENTER;setBackgroundColor(Color.WHITE)};val number=TextView(c).apply{gravity=Gravity.CENTER;textSize=13f;setPadding(0,dp(5),0,dp(2));setTypeface(null,android.graphics.Typeface.BOLD)};root.addView(image,LinearLayout.LayoutParams(-1,dp(142)));root.addView(number,LinearLayout.LayoutParams(-1,dp(30)));Cell(root,image,number).also{root.tag=it}}
-  holder.number.text="${position+1}"+if(position==currentPage)" · actuelle" else ""
+  holder.number.text=if(position==currentPage)c.getString(R.string.thumbnail_current_number, position+1) else (position+1).toString()
   val selected=position==currentPage;holder.number.setTextColor(if(selected)Color.rgb(50,109,93)else Color.rgb(37,31,33));holder.root.background=GradientDrawable().apply{setColor(if(selected)Color.rgb(234,241,237)else Color.TRANSPARENT);cornerRadius=dp(9).toFloat();setStroke(dp(if(selected)2 else 1),if(selected)Color.rgb(50,109,93)else Color.TRANSPARENT)}
-  holder.root.contentDescription="Page ${position+1}"+if(selected)", page actuelle" else ""
+  holder.root.contentDescription=c.getString(if(selected) R.string.thumbnail_current_page else R.string.thumbnail_page, position+1)
   val retained=if(holder.bound==position)holder.bitmap else null;val shown=cache.get(position)?:retained;holder.bound=position;holder.bitmap=shown;holders[position]=java.lang.ref.WeakReference(holder);holder.image.setImageBitmap(shown);holder.image.alpha=if(position in failed).3f else 1f
   if(active&&shown==null&&position !in failed&&pending.size<24&&pending.add(position))execute{
    val needed=active&&position in wanted
    val bitmap=if(needed)try{render(position)}catch(_:Exception){null}else null
-   main.post{pending.remove(position);if(!active){bitmap?.recycle()}else if(needed){if(bitmap!=null){cache.put(position,bitmap);holders[position]?.get()?.takeIf{it.bound==position}?.let{it.bitmap=bitmap;it.image.setImageBitmap(bitmap)}}else{failed.add(position);holders[position]?.get()?.takeIf{it.bound==position}?.root?.contentDescription="Page ${position+1}, aperçu indisponible"}};if(active&&holders.any{(n,ref)->val cell=ref.get();n in wanted&&cell?.bound==n&&cell.bitmap==null&&n !in pending&&n !in failed})notifyDataSetChanged()}
+   main.post{pending.remove(position);if(!active){bitmap?.recycle()}else if(needed){if(bitmap!=null){cache.put(position,bitmap);holders[position]?.get()?.takeIf{it.bound==position}?.let{it.bitmap=bitmap;it.image.setImageBitmap(bitmap)}}else{failed.add(position);holders[position]?.get()?.takeIf{it.bound==position}?.root?.contentDescription=c.getString(R.string.thumbnail_unavailable, position+1)}};if(active&&holders.any{(n,ref)->val cell=ref.get();n in wanted&&cell?.bound==n&&cell.bitmap==null&&n !in pending&&n !in failed})notifyDataSetChanged()}
   }
   return holder.root
  }

@@ -20,7 +20,7 @@ class AutoToggleButton(context: Context) : Button(context) {
     var on = true
         set(value) {
             field = value
-            contentDescription = if (value) "Choix automatique activé" else "Choix automatique désactivé"
+            contentDescription = if (value) context.getString(R.string.auto_on) else context.getString(R.string.auto_off)
             invalidate()
         }
 
@@ -38,12 +38,12 @@ class AutoToggleButton(context: Context) : Button(context) {
     private val pill = RectF()
 
     init {
-        text = "Auto"
+        text = context.getString(R.string.auto)
         setBackgroundColor(Color.TRANSPARENT)
         stateListAnimator = null
         minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
         setPadding(0, 0, 0, 0)
-        contentDescription = "Choix automatique activé"
+        contentDescription = context.getString(R.string.auto_on)
     }
 
     private fun dp(v: Float) = v * resources.displayMetrics.density
@@ -64,6 +64,6 @@ class AutoToggleButton(context: Context) : Button(context) {
         label.color = if (on) green else grey
         val ty = h / 2 - (label.descent() + label.ascent()) / 2
         val tx = if (on) pad + dp(6f) else h / 2 + r + dp(5f)
-        canvas.drawText("Auto", tx, ty, label)
+        canvas.drawText(context.getString(R.string.auto), tx, ty, label)
     }
 }

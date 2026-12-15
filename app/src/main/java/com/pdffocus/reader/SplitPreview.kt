@@ -21,7 +21,7 @@ class SplitPreview(context:Context,val bitmap:Bitmap,val box:Box,val vertical:Bo
   override fun onScaleBegin(d:ScaleGestureDetector):Boolean{dragging=false;wasScaling=true;return true}
   override fun onScale(d:ScaleGestureDetector):Boolean{setZoom(zoom*d.scaleFactor);return true}
  })
- init{setBackgroundColor(Color.rgb(250,249,246));isFocusable=true;contentDescription="Aperçu de séparation. Pincez pour zoomer. Déplacez la ligne ou utilisez les boutons de précision."}
+ init{setBackgroundColor(Color.rgb(250,249,246));isFocusable=true;contentDescription=context.getString(R.string.split_preview_description)}
  fun setFraction(value:Float){fraction=value.coerceIn(.001f,.999f);invalidate();onChange?.invoke()}
  fun nudge(direction:Int){setFraction(fraction+direction/(if(vertical)source.width()else source.height()).coerceAtLeast(1f))}
  fun setZoom(value:Float){zoom=value.coerceIn(1f,6f);val a=viewport();val r=imageRect();if(vertical)panX-=(r.left+r.width()*fraction-a.centerX())else panY-=(r.top+r.height()*fraction-a.centerY());if(zoom==1f){panX=0f;panY=0f};constrain();invalidate();onChange?.invoke()}
@@ -36,8 +36,8 @@ class SplitPreview(context:Context,val bitmap:Bitmap,val box:Box,val vertical:Bo
   paint.color=green;paint.strokeWidth=dp(1.5f);paint.style=Paint.Style.STROKE;c.drawRect(r,paint);paint.strokeWidth=dp(2f)
   val pos=linePosition();if(vertical)c.drawLine(pos,r.top,pos,r.bottom,paint)else c.drawLine(r.left,pos,r.right,pos,paint);c.restore()
   paint.style=Paint.Style.FILL;paint.textSize=dp(12f);paint.typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL);paint.color=green
-  if(vertical){c.drawText("1 · Gauche",a.left,dp(21f),paint);paint.textAlign=Paint.Align.RIGHT;c.drawText("2 · Droite",a.right,dp(21f),paint);paint.textAlign=Paint.Align.LEFT}
-  else {c.drawText("1 · Haut",a.left,dp(21f),paint);c.drawText("2 · Bas",a.left,height-dp(8f),paint)}
+  if(vertical){c.drawText(context.getString(R.string.split_left),a.left,dp(21f),paint);paint.textAlign=Paint.Align.RIGHT;c.drawText(context.getString(R.string.split_right),a.right,dp(21f),paint);paint.textAlign=Paint.Align.LEFT}
+  else {c.drawText(context.getString(R.string.split_top),a.left,dp(21f),paint);c.drawText(context.getString(R.string.split_bottom),a.left,height-dp(8f),paint)}
   val visible=if(vertical)pos in a.left..a.right else pos in a.top..a.bottom
   if(visible){val h=handlePoint();paint.color=green;c.drawRoundRect(h.x-dp(17f),h.y-dp(16f),h.x+dp(17f),h.y+dp(16f),dp(14f),dp(14f),paint);paint.color=Color.WHITE;paint.textAlign=Paint.Align.CENTER;paint.textSize=dp(20f);c.drawText(if(vertical)"↔" else "↕",h.x,h.y+dp(7f),paint);paint.textAlign=Paint.Align.LEFT}
  }

@@ -21,11 +21,11 @@ class ArticleImageExportTest{
  @Test fun zoomExportsFullBlockWidthWithoutViewportClipping(){val r=reader();r.zoomBy(2f);val plan=r.articleImagePlan();val size=plan.size();val extent=plan.tiles.maxOf{it.rect.right}-plan.tiles.minOf{it.rect.left};assertTrue(size.width>=extent*size.scale-1);assertTrue(size.width>700)}
  @Test fun ocrRendersTextAndRefusesPartialStream(){
   val r=reader();val plan=listOf(OcrChunk(1,1,0,Box(.1f,.1f,.9f,.9f),Kind.TEXT));r.showOcrStream(plan,mapOf(1 to "Tous les blocs de la lecture. ".repeat(200)),true)
-  try{r.articleImagePlan();fail("Partial OCR cannot be silently shared")}catch(_:IllegalStateException){}
+  try{r.articleImagePlan();fail("Partial OCR cannot be silently shared")}catch(e:ReaderMessage){assertEquals(R.string.share_ocr_wait,e.resource)}
   r.showOcrStream(plan,mapOf(1 to "Tous les blocs de la lecture. ".repeat(200)),false);val snapshot=r.articleImagePlan();assertTrue(snapshot.tiles.isEmpty());assertTrue(snapshot.texts.isNotEmpty());val file=output();ArticleImageExporter.write(snapshot,file){error("OCR text must be drawn, not rerendered as the source PDF")};assertTrue(file.length()>1000);assertNotNull(BitmapFactory.decodeFile(file.absolutePath));file.delete()
  }
  @Test fun failedOrCancelledRenderLeavesNoPartialImage(){for(cancel in listOf(false,true)){val file=output();try{ArticleImageExporter.write(reader().articleImagePlan(),file,{cancel}){null};fail()}catch(_:Exception){};assertFalse(file.exists())}}
- @Test fun excessiveLengthFailsRatherThanCroppingOrSharingUnreadableOutput(){val p=reader().articleImagePlan().copy(height=1_000_000f);try{p.size();fail()}catch(e:IllegalArgumentException){assertTrue(e.message!!.contains("trop long"))}}
+ @Test fun excessiveLengthFailsRatherThanCroppingOrSharingUnreadableOutput(){val p=reader().articleImagePlan().copy(height=1_000_000f);try{p.size();fail()}catch(e:ReaderMessage){assertEquals(R.string.share_too_long,e.resource)}}
  @Test fun providerIsReadOnlyAndCannotExposePdfOrSession(){
   val provider=Robolectric.buildContentProvider(ArticleImageProvider::class.java).create().get()
   val dir=File(context.cacheDir,"article-images").apply{mkdirs()};val file=File(dir,"article-${java.util.UUID.randomUUID()}.png");file.writeBytes(byteArrayOf(1,2,3));val uri=ArticleImageProvider.uri(context,file)
