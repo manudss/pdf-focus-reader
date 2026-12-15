@@ -121,4 +121,38 @@ class AutoOrderTest {
             zone(2,.06f,.20f,.50f,.45f),zone(3,.06f,.47f,.50f,.75f,Kind.IMAGE),zone(4,.54f,.20f,.95f,.75f))
         assertEquals(listOf(1,2,3,4),AutoOrder.propose(zones))
     }
+    @Test fun partialWidthHeadlinesStartANewArticleRowWithoutInterruptingPreviousColumns(){
+        // Fictional newspaper: opening story across five columns, then two separate articles.
+        val zones=listOf(
+            zone(1,.07f,.12f,.93f,.19f),
+            zone(2,.07f,.20f,.22f,.45f),zone(3,.25f,.20f,.40f,.45f),zone(4,.43f,.20f,.58f,.45f),
+            zone(5,.61f,.20f,.76f,.45f),zone(6,.79f,.20f,.94f,.45f),
+            zone(7,.07f,.47f,.58f,.52f),zone(8,.61f,.475f,.94f,.53f),
+            zone(9,.07f,.53f,.22f,.88f),zone(10,.25f,.53f,.40f,.88f),zone(11,.43f,.53f,.58f,.88f),
+            zone(12,.61f,.54f,.76f,.88f),zone(13,.79f,.54f,.94f,.88f))
+        assertEquals(listOf(1,2,3,4,5,6,7,9,10,11,8,12,13),PageReadingOrder.propose(zones,PageMode.JOURNAL))
+    }
+
+    @Test fun articlePhotoAndTitleDoNotCollapseColumnsBelowThem(){
+        // Fictional feature with a lead photo, three fragmented text columns and a sidebar.
+        val zones=listOf(
+            zone(1,.06f,.15f,.56f,.20f),zone(2,.06f,.204f,.56f,.41f,Kind.IMAGE),
+            zone(3,.06f,.41f,.22f,.55f),zone(4,.06f,.57f,.22f,.72f),zone(5,.06f,.74f,.22f,.88f),
+            zone(6,.215f,.42f,.39f,.59f),zone(7,.22f,.60f,.39f,.88f),
+            zone(8,.389f,.42f,.56f,.70f),zone(9,.39f,.71f,.56f,.89f),
+            zone(10,.60f,.14f,.93f,.20f),zone(11,.60f,.21f,.93f,.86f))
+        assertEquals((1..11).toList(),PageReadingOrder.propose(zones,PageMode.JOURNAL))
+    }
+    @Test fun captionTouchingItsPhotoDoesNotPullTheProseOutOfOrder(){
+        val zones=listOf(
+            zone(1,.08f,.12f,.57f,.18f),zone(2,.08f,.18f,.57f,.45f,Kind.IMAGE),
+            zone(3,.08f,.438f,.23f,.56f),zone(4,.08f,.57f,.23f,.76f),
+            zone(5,.235f,.46f,.39f,.61f),zone(6,.235f,.615f,.39f,.76f),
+            zone(7,.394f,.46f,.57f,.65f),zone(8,.398f,.66f,.57f,.76f),
+            zone(9,.08f,.79f,.57f,.90f,Kind.IMAGE),zone(10,.37f,.80f,.55f,.86f),
+            zone(11,.62f,.13f,.92f,.21f),zone(12,.62f,.22f,.92f,.91f))
+        val shuffled = zones.shuffled(java.util.Random(42))
+        assertEquals((1..12).toList(), PageReadingOrder.propose(shuffled,PageMode.JOURNAL))
+        assertEquals(AutoOrder.propose(shuffled), PageReadingOrder.propose(shuffled,PageMode.AUTO))
+    }
 }

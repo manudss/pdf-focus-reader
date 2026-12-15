@@ -109,4 +109,78 @@ object AutoOrder {
         result+=edge.sortedBy{it.box.top}
         return result.map{it.id}
     }
+    // OCR boxes are slightly padded and can touch at a genuine gutter. A cut only changes
+    // the order of whole blocks, not their geometry or selection.
+    private const val GUTTER_OVERLAP = .008f
+    // A caption or first paragraph can slightly overlap the bottom edge of a photo.
+    private const val PHOTO_CAPTION_OVERLAP = .014f
+    private val topLeft = compareBy<Zone> { it.box.top }.thenBy { it.box.left }.thenBy { it.id }
+    private data class Cut(val first:List<Zone>, val second:List<Zone>, val gap:Float)
+
+    private fun gutterCuts(zones:List<Zone>, horizontal:Boolean):List<Cut> {
+        fun start(z:Zone) = if(horizontal) z.box.top else z.box.left
+        fun end(z:Zone) = if(horizontal) z.box.bottom else z.box.right
+        val sorted = zones.sortedWith(compareBy<Zone> { start(it) }.thenBy { end(it) }.thenBy { it.id })
+        val cuts = mutableListOf<Cut>()
+        var boundary = sorted.first()
+        var far = end(boundary)
+        for(i in 1 until sorted.size) {
+            val next = sorted[i]
+            val gap = start(next) - far
+            val tolerance = if(horizontal && boundary.kind == Kind.IMAGE && next.kind == Kind.TEXT)
+                PHOTO_CAPTION_OVERLAP else GUTTER_OVERLAP
+            if(gap >= -tolerance && start(next) > start(sorted[i-1]) && end(next) > far) {
+                cuts += Cut(sorted.subList(0, i), sorted.subList(i, sorted.size), gap)
+            }
+            if(end(next) > far) {
+                far = end(next)
+                boundary = next
+            }
+        }
+        return cuts
+    }
+
+    private fun startsArticleRow(cut:Cut, width:Float):Boolean {
+        if(cut.first.none { it.kind == Kind.TEXT && it.box.height > SHORT_HEIGHT })return false
+        val start = cut.second.minOf { it.box.top }
+        val headlines = cut.second.filter { title ->
+            val box = title.box
+            if(title.kind != Kind.TEXT || box.top > start + .018f ||
+                box.height > SHORT_HEIGHT || box.width < width * .22f)return@filter false
+            // A headline starts more than one text lane; a short paragraph in an ordinary
+            // column must not restart the order across the page.
+            val below = cut.second.filter { text ->
+                val b = text.box
+                text.kind == Kind.TEXT && b.top >= box.bottom - GUTTER_OVERLAP &&
+                    b.top <= box.bottom + .25f && b.width < box.width * .76f &&
+                    b.left >= box.left - .015f && b.right <= box.right + .015f
+            }
+            below.any { a -> below.any { b -> a.box.right <= b.box.left + GUTTER_OVERLAP } }
+        }.sortedBy { it.box.left }
+        return headlines.any { a -> headlines.any { b ->
+            a.box.right <= b.box.left + GUTTER_OVERLAP && a.box.width + b.box.width >= width * .70f
+        } }
+    }
+
+    /** Split an article region before sorting its individual columns. */
+    fun proposeJournal(zones:List<Zone>):List<Int> {
+        // Keep the established folio fallback; it must not create or hide article gutters.
+        val (edge, body) = zones.partition {
+            it.box.width < SPANNING_WIDTH && it.box.height < SHORT_HEIGHT &&
+                (it.box.bottom < .08f || it.box.top > .92f)
+        }
+        fun order(group:List<Zone>, depth:Int):List<Int> {
+            if(group.size < 2)return group.map { it.id }
+            if(depth >= 32 || group.none { it.kind == Kind.TEXT })return propose(group.sortedWith(topLeft))
+            val width = group.maxOf { it.box.right } - group.minOf { it.box.left }
+            val horizontal = gutterCuts(group, horizontal = true)
+            val vertical = gutterCuts(group, horizontal = false)
+            val split = horizontal.firstOrNull { startsArticleRow(it, width) }
+                ?: vertical.maxByOrNull { it.gap }
+                ?: horizontal.maxByOrNull { it.gap }
+                ?: return propose(group.sortedWith(topLeft))
+            return order(split.first, depth+1) + order(split.second, depth+1)
+        }
+        return order(body, 0) + edge.sortedWith(topLeft).map { it.id }
+    }
 }
