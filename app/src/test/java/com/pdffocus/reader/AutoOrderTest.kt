@@ -153,6 +153,14 @@ class AutoOrderTest {
             zone(11,.62f,.13f,.92f,.21f),zone(12,.62f,.22f,.92f,.91f))
         val shuffled = zones.shuffled(java.util.Random(42))
         assertEquals((1..12).toList(), PageReadingOrder.propose(shuffled,PageMode.JOURNAL))
-        assertEquals(AutoOrder.propose(shuffled), PageReadingOrder.propose(shuffled,PageMode.AUTO))
+        assertEquals((1..12).toList(), PageReadingOrder.propose(shuffled,PageMode.AUTO))
+    }
+    @Test fun autoKeepsTheLeftArticleTogetherBetweenTheMastheadAndTheFooter(){
+        val zones=listOf(
+            zone(1,.07f,.09f,.74f,.17f),zone(2,.07f,.18f,.63f,.22f),
+            zone(3,.07f,.22f,.42f,.46f),zone(4,.07f,.47f,.41f,.54f),zone(5,.07f,.56f,.43f,.65f),
+            zone(6,.52f,.25f,.88f,.38f),zone(7,.52f,.40f,.85f,.48f),zone(8,.52f,.51f,.89f,.70f),
+            zone(9,.09f,.84f,.75f,.88f),zone(10,.09f,.874f,.48f,.93f))
+        assertEquals((1..10).toList(), PageReadingOrder.propose(zones,PageMode.AUTO))
     }
 }

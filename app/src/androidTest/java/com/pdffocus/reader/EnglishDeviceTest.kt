@@ -118,8 +118,10 @@ class EnglishDeviceTest {
                 dialog.dismiss()
             }
             scenario.onActivity { activity ->
+                assertEquals(PageMode.AUTO, field<PageMode>(activity, "pageMode"))
                 val zones = field<List<Zone>>(activity, "zones")
                 val order = field<List<Int>>(activity, "order")
+                assertSampleArticleOrder(ReadingLayout.ordered(zones, order))
                 val first = zones.first { it.id == order.first() }
                 activity.javaClass.getDeclaredMethod("beginMove", Zone::class.java).apply { isAccessible = true }.invoke(activity, first)
             }
@@ -127,6 +129,9 @@ class EnglishDeviceTest {
             scenario.onActivity { activity ->
                 val root = activity.window.decorView
                 layoutAtWindowSize(root)
+                val canvas = field<PageCanvas>(activity, "canvas")
+                assertTrue(canvas.moveMode)
+                assertSampleArticleOrder(ReadingLayout.ordered(canvas.zones, canvas.selection))
                 shot(root, "en-move")
                 assertTrue("Cancel leaves move mode", find(root, "Cancel")!!.performClick())
             }
@@ -223,6 +228,23 @@ class EnglishDeviceTest {
             }
             scenario.onActivity { assertEquals("Done", field<TextView>(it,"pass").text) }
         }
+    }
+
+    private fun assertSampleArticleOrder(reading: List<Zone>) {
+        // Normalized bounds of the exercise body in getting-started.pdf, page 3.
+        // Ignore the exercise heading, newspaper masthead and "Try it" card below the articles.
+        val body = reading.filter { z ->
+            z.kind == Kind.TEXT && z.box.top in .20f.. .70f && z.box.bottom >= .27f
+        }
+        val left = body.filter { it.box.right <= .49f }
+        val right = body.filter { it.box.left >= .50f }
+        assertTrue("The real demo has multiple left-column blocks", left.size >= 2)
+        assertTrue("The final paragraph of the left article is detected", left.any { it.box.bottom >= .60f })
+        assertTrue("The first right article is detected", right.any { it.box.top < .42f })
+        assertTrue("The second right article is detected", right.any { it.box.top >= .42f })
+        assertTrue("Finish the left article before starting either right article",
+            body.indexOf(left.last()) < body.indexOf(right.first()))
+        assertEquals("Read both right articles from top to bottom", right.sortedBy { it.box.top }, right)
     }
 
     private fun setReadingFrames(activity: MainActivity, zones: List<Zone>) {
