@@ -57,6 +57,15 @@ class EnglishDeviceTest {
                 val root = activity.window.decorView
                 assertEquals("Page 3 of 9", activity.getString(R.string.page_of, 3, 9))
                 assertNotNull(find(root, "Pages 3/9"))
+                val canvas = field<PageCanvas>(activity, "canvas")
+                val detectedOrder = ReadingLayout.ordered(canvas.zones, canvas.selection)
+                assertEquals(PageMode.AUTO, field<PageMode>(activity, "pageMode"))
+                assertSampleArticleOrder(detectedOrder)
+                // The site shows a reader selecting the articles, not the printed instructions.
+                // Deselect the title/masthead and exercise-card blocks through the ordinary tap handler.
+                detectedOrder.filterNot(::isSampleArticleBlock).forEach { canvas.onZoneTap!!.invoke(it) }
+                assertSampleArticleOrder(ReadingLayout.ordered(canvas.zones, canvas.selection))
+                canvas.finishSelectionReveal()
                 layoutAtWindowSize(root)
                 val read = find(root, "Read (")!!
                 assertTrue("Read is enabled with detected blocks", read.isEnabled)
@@ -118,8 +127,10 @@ class EnglishDeviceTest {
                 dialog.dismiss()
             }
             scenario.onActivity { activity ->
+                assertEquals(PageMode.AUTO, field<PageMode>(activity, "pageMode"))
                 val zones = field<List<Zone>>(activity, "zones")
                 val order = field<List<Int>>(activity, "order")
+                assertSampleArticleOrder(ReadingLayout.ordered(zones, order))
                 val first = zones.first { it.id == order.first() }
                 activity.javaClass.getDeclaredMethod("beginMove", Zone::class.java).apply { isAccessible = true }.invoke(activity, first)
             }
@@ -127,6 +138,9 @@ class EnglishDeviceTest {
             scenario.onActivity { activity ->
                 val root = activity.window.decorView
                 layoutAtWindowSize(root)
+                val canvas = field<PageCanvas>(activity, "canvas")
+                assertTrue(canvas.moveMode)
+                assertSampleArticleOrder(ReadingLayout.ordered(canvas.zones, canvas.selection))
                 shot(root, "en-move")
                 assertTrue("Cancel leaves move mode", find(root, "Cancel")!!.performClick())
             }
@@ -180,15 +194,18 @@ class EnglishDeviceTest {
             Thread.sleep(800)
             scenario.onActivity { activity ->
                 val root = activity.window.decorView
-                layoutAtWindowSize(root)
-                shot(root, "en-comic-setup")
-                // The sample also demonstrates manual framing when automatic panels cut through artwork.
+                // Show the six illustrated panels framed by hand, without including the exercise header or footer.
                 val panels = (0..5).map { i ->
                     val x = (42 + (i % 2) * 263) / 595f
                     val y = (158 + (i / 2) * 194) / 842f
                     Zone(101 + i, Box(x, y, x + 248 / 595f, y + 174 / 842f), Kind.IMAGE, manual=true, panel=true)
                 }
+                activity.javaClass.getDeclaredField("autoProposed").apply { isAccessible = true }.setBoolean(activity, false)
+                activity.javaClass.getDeclaredField("orderTouched").apply { isAccessible = true }.setBoolean(activity, true)
                 setReadingFrames(activity, panels)
+                assertEquals(panels.map { it.id }, field<PageCanvas>(activity, "canvas").selection)
+                layoutAtWindowSize(root)
+                shot(root, "en-comic-setup")
                 val read = find(root, "Read (")!!
                 assertTrue("Read is enabled with comic panels", read.isEnabled)
                 assertTrue("Read dispatches its click", read.performClick())
@@ -223,6 +240,24 @@ class EnglishDeviceTest {
             }
             scenario.onActivity { assertEquals("Done", field<TextView>(it,"pass").text) }
         }
+    }
+
+    // Normalized bounds of the exercise body in getting-started.pdf, page 3.
+    // Ignore the exercise heading, newspaper masthead and "Try it" card below the articles.
+    private fun isSampleArticleBlock(z: Zone): Boolean =
+        z.kind == Kind.TEXT && z.box.top in .20f.. .70f && z.box.bottom >= .27f
+
+    private fun assertSampleArticleOrder(reading: List<Zone>) {
+        val body = reading.filter(::isSampleArticleBlock)
+        val left = body.filter { it.box.right <= .49f }
+        val right = body.filter { it.box.left >= .50f }
+        assertTrue("The real demo has multiple left-column blocks", left.size >= 2)
+        assertTrue("The final paragraph of the left article is detected", left.any { it.box.bottom >= .60f })
+        assertTrue("The first right article is detected", right.any { it.box.top < .42f })
+        assertTrue("The second right article is detected", right.any { it.box.top >= .42f })
+        assertTrue("Finish the left article before starting either right article",
+            body.indexOf(left.last()) < body.indexOf(right.first()))
+        assertEquals("Read both right articles from top to bottom", right.sortedBy { it.box.top }, right)
     }
 
     private fun setReadingFrames(activity: MainActivity, zones: List<Zone>) {
