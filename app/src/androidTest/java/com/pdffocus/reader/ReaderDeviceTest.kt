@@ -687,8 +687,34 @@ class ReaderDeviceTest {
                 MainActivity::class.java.getDeclaredField("zones").apply{isAccessible=true}.set(a,selected)
                 MainActivity::class.java.getDeclaredField("order").apply{isAccessible=true}.set(a,emptyList<Int>())
                 MainActivity::class.java.getDeclaredMethod("sync",Boolean::class.javaPrimitiveType).apply{isAccessible=true}.invoke(a,false)
-                selected.reversed().forEach{page.onZoneTap!!.invoke(it)}
-                assertEquals(selected.reversed().map{it.id},page.selection)
+                selected.forEach { page.onZoneTap!!.invoke(it) }
+                assertEquals(selected.map { it.id }, page.selection)
+            }
+            screenshot(scenario,"fr-gallery-setup")
+            scenario.onActivity { a ->
+                val canvas = findCanvas(a.window.decorView)!!
+                val first = canvas.zones.first { it.id == canvas.selection.first() }
+                MainActivity::class.java.getDeclaredMethod("beginMove", Zone::class.java)
+                    .apply { isAccessible = true }.invoke(a, first)
+                assertTrue(canvas.moveMode)
+                assertEquals(listOf(101,102,103), canvas.selection)
+            }
+            screenshot(scenario,"fr-gallery-move")
+            scenario.onActivity { a ->
+                findButton(a.window.decorView,"Annuler")!!.performClick()
+                assertTrue(findButton(a.window.decorView,"Lire (")!!.performClick())
+                findButton(a.window.decorView,"Original")!!.performClick()
+            }
+            Thread.sleep(1200)
+            screenshot(scenario,"fr-gallery-reading")
+            scenario.onActivity { a ->
+                findButton(a.window.decorView,"Vue page")!!.performClick()
+                val canvas = findCanvas(a.window.decorView)!!
+                val selected = canvas.zones.toList()
+                selected.forEach { canvas.onZoneTap!!.invoke(it) }
+                // Keep the original regression exercising an intentionally different manual order.
+                selected.reversed().forEach { canvas.onZoneTap!!.invoke(it) }
+                assertEquals(selected.reversed().map { it.id }, canvas.selection)
             }
             screenshot(scenario,"selected")
             scenario.onActivity{a->
